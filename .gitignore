@@ -13,3 +13,12 @@ data/exness_spec.json
 dashboard/index.html
 config/account.json
 dashboard/preview.html
+data/market/
+data/price_diff.csv
+data/*.csv
+data/*.json
+data/*.jsonl
+data/*.log
+research/review/*/scratch*
+*.parquet
+*.zip
