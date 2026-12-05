@@ -5,9 +5,31 @@ from . import UAE_OFFSET_HOURS
 
 UAE = timezone(timedelta(hours=UAE_OFFSET_HOURS))
 
+# نضج الاستراتيجية: كل توصية "تجريبية" ما لم تُسجَّل استراتيجيتها معتمدةً في research/approved_strategies.json
+# (انظر btcpro/paper.py). السجل يبدأ فارغًا: لم تجتز أي استراتيجية بوابات docs/RESEARCH_PROTOCOL.md بعد.
+EXPERIMENTAL = "تجريبية — غير مثبتة"
+APPROVED = "معتمدة"
+DEFAULT_STRATEGY_ID = "mtf_confluence_v1"       # محرك btcpro/engine.py: توافق 4h/1h + بنية 15m
+
+_SOURCE_AR = {"binance-public": "Binance (BTCUSDT)", "synthetic": "بيانات اصطناعية للمحاكاة (ليست أسعار سوق)",
+              "csv": "ملف CSV محلي", "": "مصدر غير محدد"}
+
 
 def uae(ts) -> str:
     return ts.astimezone(UAE).strftime("%Y-%m-%d %H:%M") + " (الإمارات)"
+
+
+def is_exness_source(price_source: str | None) -> bool:
+    return str(price_source or "").strip().lower().startswith("exness")
+
+
+def source_notice(price_source: str | None) -> str:
+    """سطر تنبيه يُلحق بكل رسالة حين لا يكون السعر من Exness. نص فارغ إذا كان المصدر Exness."""
+    if is_exness_source(price_source):
+        return ""
+    src = str(price_source or "").strip()
+    return (f"⚠️ الأسعار من {_SOURCE_AR.get(src.lower(), src)} وليست أسعار Exness. "
+            "قد تختلف عن سعر منصتك؛ طابق السعر في Exness قبل أي قرار.")
 
 
 @dataclass
@@ -39,6 +61,8 @@ class Recommendation:
     news: list = field(default_factory=list)
     valid_until: datetime | None = None
     kind: str = "virtual"               # virtual / real (يحدده المستخدم يدويًا)
+    strategy_id: str = DEFAULT_STRATEGY_ID
+    maturity: str = EXPERIMENTAL        # لا يصير "معتمدة" إلا عبر سجل الاعتماد (btcpro.paper.maturity_of)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -54,10 +78,13 @@ def _lines(title, items):
 def format_ar(r: Recommendation) -> str:
     head = {"BUY": "🟢 شراء BUY", "SELL": "🔴 بيع SELL", "WAIT": "⚪ انتظار WAIT"}[r.decision]
     out = [f"*{r.symbol}* — {head}", f"السعر: {r.price:,.2f} ({r.price_source})",
-           f"الوقت: {uae(r.ts)}", f"النوع: {'افتراضية (محاكاة)' if r.kind == 'virtual' else 'فعلية'}"]
+           f"الوقت: {uae(r.ts)}", f"النوع: {'افتراضية (محاكاة)' if r.kind == 'virtual' else 'فعلية'}",
+           f"الاستراتيجية: {r.strategy_id} — {r.maturity}"]
+    notice = source_notice(r.price_source)
     if r.decision == "WAIT":
         out += _lines("سبب الانتظار:", r.vetoes or r.reasons)
         out += _lines("الأخبار:", r.news)
+        if notice: out.append("\n" + notice)
         return "\n".join(out)
     out += [f"نوع الصفقة: {r.trade_type}", f"جودة الإشارة: {r.quality} (نقاط التوافق {r.score})",
             f"منطقة الدخول: {r.entry_lo:,.2f} – {r.entry_hi:,.2f}", f"وقف الخسارة: {r.sl:,.2f}"]
@@ -68,4 +95,7 @@ def format_ar(r: Recommendation) -> str:
     out += _lines("الأسباب:", r.reasons) + _lines("شروط التأكيد:", r.confirm) + _lines("شروط الإلغاء:", r.cancel)
     out += _lines("الأخبار:", r.news)
     out.append("\n⚠️ تحليل فقط وليس تنفيذًا. جودة الإشارة ليست احتمال نجاح مثبتًا.")
+    if r.maturity != APPROVED:
+        out.append("⚠️ الاستراتيجية تجريبية: لم تثبت ربحيتها في أي اختبار. للتداول الورقي فقط، لا لمال حقيقي.")
+    if notice: out.append(notice)
     return "\n".join(out)

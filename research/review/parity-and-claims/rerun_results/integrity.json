@@ -1,0 +1,364 @@
+{
+ "independent_1h_equals_loader_1h": true,
+ "as_run": {
+  "1": {
+   "trades": 201,
+   "identical_exit_and_pnl": 201,
+   "same_exit_hour": 201,
+   "same_exit_kind": 201,
+   "same_exit_price": 201,
+   "levels_checked": 201,
+   "levels_match_independent_atr": 201,
+   "ambiguous_even_on_5m": 0,
+   "emulator_net": -1039.4102908482885,
+   "recomputed_net": -1039.410290848288,
+   "net_diff": 4.547473508864641e-13,
+   "max_abs_trade_diff": 0.0,
+   "differences": [],
+   "n_differences": 0
+  },
+  "2": {
+   "trades": 221,
+   "identical_exit_and_pnl": 221,
+   "same_exit_hour": 221,
+   "same_exit_kind": 221,
+   "same_exit_price": 221,
+   "levels_checked": 221,
+   "levels_match_independent_atr": 221,
+   "ambiguous_even_on_5m": 0,
+   "emulator_net": -2669.1641659328766,
+   "recomputed_net": -2669.164165932876,
+   "net_diff": 4.547473508864641e-13,
+   "max_abs_trade_diff": 0.0,
+   "differences": [],
+   "n_differences": 0
+  },
+  "3": {
+   "trades": 26,
+   "identical_exit_and_pnl": 26,
+   "same_exit_hour": 26,
+   "same_exit_kind": 26,
+   "same_exit_price": 26,
+   "levels_checked": 0,
+   "levels_match_independent_atr": 0,
+   "ambiguous_even_on_5m": 0,
+   "emulator_net": -826.6275393009337,
+   "recomputed_net": -826.6275393009337,
+   "net_diff": 0.0,
+   "max_abs_trade_diff": 0.0,
+   "differences": [],
+   "n_differences": 0
+  },
+  "4": {
+   "trades": 241,
+   "identical_exit_and_pnl": 241,
+   "same_exit_hour": 241,
+   "same_exit_kind": 241,
+   "same_exit_price": 241,
+   "levels_checked": 0,
+   "levels_match_independent_atr": 0,
+   "ambiguous_even_on_5m": 0,
+   "emulator_net": -1501.312535424007,
+   "recomputed_net": -1501.3125354240065,
+   "net_diff": 4.547473508864641e-13,
+   "max_abs_trade_diff": 0.0,
+   "differences": [],
+   "n_differences": 0
+  },
+  "5": {
+   "trades": 208,
+   "identical_exit_and_pnl": 208,
+   "same_exit_hour": 208,
+   "same_exit_kind": 208,
+   "same_exit_price": 208,
+   "levels_checked": 208,
+   "levels_match_independent_atr": 208,
+   "ambiguous_even_on_5m": 0,
+   "emulator_net": -2003.2251045067683,
+   "recomputed_net": -2003.225104506767,
+   "net_diff": 1.3642420526593924e-12,
+   "max_abs_trade_diff": 0.0,
+   "differences": [],
+   "n_differences": 0
+  }
+ },
+ "engine": {
+  "1": {
+   "trades": 386,
+   "max_abs_pnl_diff": 3.339550858072471e-12,
+   "sum_engine": -324.540985030539,
+   "sum_recomputed": -324.5409850305364,
+   "entry_is_next_open": true,
+   "exit_inside_bar": true,
+   "equity_chain_consistent": true,
+   "final_equity_minus_initial_minus_sum_pnl": -1.057287590811029e-11,
+   "risk_pct_max": 1.0000000000000002,
+   "risk_pct_median": 1.0,
+   "share_capped_by_5x_pct": 0.0,
+   "ambiguous_bars": 1
+  },
+  "2": {
+   "trades": 357,
+   "max_abs_pnl_diff": 3.780087354243733e-12,
+   "sum_engine": 982.7644660306266,
+   "sum_recomputed": 982.7644660306391,
+   "entry_is_next_open": true,
+   "exit_inside_bar": true,
+   "equity_chain_consistent": true,
+   "final_equity_minus_initial_minus_sum_pnl": -2.1600499167107046e-11,
+   "risk_pct_max": 1.0000000000000002,
+   "risk_pct_median": 1.0,
+   "share_capped_by_5x_pct": 0.0,
+   "ambiguous_bars": 0
+  },
+  "3": {
+   "trades": 56,
+   "max_abs_pnl_diff": 1.8616219676914625e-12,
+   "sum_engine": -1805.5424693780744,
+   "sum_recomputed": -1805.5424693780683,
+   "entry_is_next_open": true,
+   "exit_inside_bar": true,
+   "equity_chain_consistent": true,
+   "final_equity_minus_initial_minus_sum_pnl": -2.5011104298755527e-12,
+   "risk_pct_max": 1.0000000000000002,
+   "risk_pct_median": 1.0,
+   "share_capped_by_5x_pct": 0.0,
+   "ambiguous_bars": 0
+  },
+  "4": {
+   "trades": 529,
+   "max_abs_pnl_diff": 5.314859663485549e-12,
+   "sum_engine": -3113.342720984615,
+   "sum_recomputed": -3113.3427209846113,
+   "entry_is_next_open": true,
+   "exit_inside_bar": true,
+   "equity_chain_consistent": true,
+   "final_equity_minus_initial_minus_sum_pnl": 1.6370904631912708e-11,
+   "risk_pct_max": 1.0000000000000002,
+   "risk_pct_median": 1.0,
+   "share_capped_by_5x_pct": 0.1890359168241966,
+   "ambiguous_bars": 0
+  },
+  "5": {
+   "trades": 320,
+   "max_abs_pnl_diff": 3.126388037344441e-12,
+   "sum_engine": 1768.5535597526048,
+   "sum_recomputed": 1768.553559752606,
+   "entry_is_next_open": true,
+   "exit_inside_bar": true,
+   "equity_chain_consistent": true,
+   "final_equity_minus_initial_minus_sum_pnl": -3.410605131648481e-12,
+   "risk_pct_max": 1.0000000000000002,
+   "risk_pct_median": 1.0,
+   "share_capped_by_5x_pct": 0.0,
+   "ambiguous_bars": 1
+  }
+ },
+ "lookahead": {
+  "1": {
+   "engine_dev": {
+    "ok": true,
+    "cuts": [
+     7294,
+     14588,
+     21882,
+     29176,
+     36470
+    ],
+    "trades_compared": 2989,
+    "full_trades": 1247
+   },
+   "engine_val": {
+    "ok": true,
+    "cuts": [
+     2188,
+     4376,
+     6564,
+     8752,
+     10940
+    ],
+    "trades_compared": 896,
+    "full_trades": 381
+   },
+   "emulator": {
+    "ok": true,
+    "cuts": [
+     2621,
+     5242,
+     7863,
+     10484
+    ],
+    "trades_compared": 438
+   },
+   "perturbation": {
+    "k": 6552,
+    "signals_before_k_identical": true,
+    "long_signals_changed_after_k": 414
+   }
+  },
+  "2": {
+   "engine_dev": {
+    "ok": true,
+    "cuts": [
+     7294,
+     14588,
+     21882,
+     29176,
+     36470
+    ],
+    "trades_compared": 2825,
+    "full_trades": 1121
+   },
+   "engine_val": {
+    "ok": true,
+    "cuts": [
+     2188,
+     4376,
+     6564,
+     8752,
+     10940
+    ],
+    "trades_compared": 856,
+    "full_trades": 351
+   },
+   "emulator": {
+    "ok": true,
+    "cuts": [
+     2621,
+     5242,
+     7863,
+     10484
+    ],
+    "trades_compared": 494
+   },
+   "perturbation": {
+    "k": 6552,
+    "signals_before_k_identical": true,
+    "long_signals_changed_after_k": 221
+   }
+  },
+  "3": {
+   "engine_dev": {
+    "ok": true,
+    "cuts": [
+     7294,
+     14588,
+     21882,
+     29176,
+     36470
+    ],
+    "trades_compared": 431,
+    "full_trades": 176
+   },
+   "engine_val": {
+    "ok": true,
+    "cuts": [
+     2188,
+     4376,
+     6564,
+     8752,
+     10940
+    ],
+    "trades_compared": 148,
+    "full_trades": 56
+   },
+   "emulator": {
+    "ok": true,
+    "cuts": [
+     2621,
+     5242,
+     7863,
+     10484
+    ],
+    "trades_compared": 59
+   },
+   "perturbation": {
+    "k": 6552,
+    "signals_before_k_identical": true,
+    "long_signals_changed_after_k": 25
+   }
+  },
+  "4": {
+   "engine_dev": {
+    "ok": true,
+    "cuts": [
+     7294,
+     14588,
+     21882,
+     29176,
+     36470
+    ],
+    "trades_compared": 3626,
+    "full_trades": 1458
+   },
+   "engine_val": {
+    "ok": true,
+    "cuts": [
+     2188,
+     4376,
+     6564,
+     8752,
+     10940
+    ],
+    "trades_compared": 1310,
+    "full_trades": 527
+   },
+   "emulator": {
+    "ok": true,
+    "cuts": [
+     2621,
+     5242,
+     7863,
+     10484
+    ],
+    "trades_compared": 537
+   },
+   "perturbation": {
+    "k": 6552,
+    "signals_before_k_identical": true,
+    "long_signals_changed_after_k": 201
+   }
+  },
+  "5": {
+   "engine_dev": {
+    "ok": true,
+    "cuts": [
+     7294,
+     14588,
+     21882,
+     29176,
+     36470
+    ],
+    "trades_compared": 2566,
+    "full_trades": 1009
+   },
+   "engine_val": {
+    "ok": true,
+    "cuts": [
+     2188,
+     4376,
+     6564,
+     8752,
+     10940
+    ],
+    "trades_compared": 819,
+    "full_trades": 316
+   },
+   "emulator": {
+    "ok": true,
+    "cuts": [
+     2621,
+     5242,
+     7863,
+     10484
+    ],
+    "trades_compared": 485
+   },
+   "perturbation": {
+    "k": 6552,
+    "signals_before_k_identical": true,
+    "long_signals_changed_after_k": 427
+   }
+  }
+ }
+}

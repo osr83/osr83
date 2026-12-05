@@ -3,4 +3,5 @@ numpy
 requests
 matplotlib
 pytest
+pyarrow  # Apache-2.0: parquet storage for data/market (btcpro/quant/data.py, scripts/fetch_data.py)
 # Windows / VPS only (read-only bridge): MetaTrader5

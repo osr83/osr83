@@ -1,0 +1,7 @@
+07_details exit=0
+01_parity exit=0
+02_decomposition exit=0
+06_integrity exit=0
+04_conditions exit=0
+05_significance exit=0
+03_exits exit=0

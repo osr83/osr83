@@ -1,6 +1,7 @@
 """مزوّدو البيانات. frames(now) => {'5m','15m','1h','4h','1D'} شموع مغلقة فقط.
 SyntheticProvider للاختبار الهندسي فقط: لا يصلح لقياس أداء أي استراتيجية."""
 from __future__ import annotations
+import time
 import numpy as np, pandas as pd
 from ..indicators import resample, closed_only
 
@@ -64,35 +65,97 @@ class CSVProvider:
 
 
 class BinancePublicProvider:
-    """بيانات عامة بلا مفتاح (api.binance.com). غير مختبر داخل بيئة التطوير السحابية لأن الشبكة تحجبه؛
-    يُختبر على جهازك/VPS بأمر scripts/check_connections.py."""
+    """بيانات سوق عامة بلا مفتاح من data-api.binance.vision (المسارات نفسها في api.binance.com/api/v3، قراءة فقط).
+    - شموع مغلقة فقط: الشمعة تُعد مغلقة بساعة Binance نفسها (ساعة الجهاز + فرق مقيس) مع هامش أمان،
+      فلا تدخل شمعة قيد التشكل قرارًا حتى لو كانت ساعة الجهاز متقدمة.
+    - هذه أسعار BTCUSDT في Binance وليست أسعار Exness. تصلح مرجعًا للمطابقة وللتداول الورقي التجريبي فقط."""
     name = "binance-public"
-    BASE = "https://api.binance.com/api/v3/klines"
+    API = "https://data-api.binance.vision/api/v3"
+    BASE = API + "/klines"
     TF = {"5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h", "1D": "1d"}
+    MIN = {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "1D": 1440}
+    CLOSE_MARGIN_S = 2.0            # لا تُعد الشمعة مغلقة إلا بعد ثانيتين من نهايتها بساعة المنصة
+    SKEW_TTL_S = 1800.0
+    SKEW_GOOD_RTT_S = 0.5           # قياس بزمن رد أطول من هذا يُعاد مرة (أول اتصال يشمل مصافحة TLS فيميل التقدير)
 
-    def __init__(self, symbol="BTCUSDT", session=None):
-        import requests
-        self.symbol, self.s = symbol, session or requests.Session()
+    def __init__(self, symbol="BTCUSDT", session=None, api: str | None = None, timeout: float = 10, clock=time.time):
+        if session is None:
+            import requests
+            session = requests.Session()
+        self.symbol, self.s, self.api, self.timeout, self.clock = symbol, session, (api or self.API).rstrip("/"), timeout, clock
+        self._cache: dict = {}; self.requests = 0; self.last_latency_ms: float | None = None
+        self.skew_s: float | None = None; self._skew_at: float | None = None; self.skew_rtt_s: float | None = None
+
+    def _get(self, path: str, **params):
+        t0 = self.clock()
+        r = self.s.get(f"{self.api}/{path}", params=params, timeout=self.timeout)
+        r.raise_for_status()
+        self.requests += 1; self.last_latency_ms = (self.clock() - t0) * 1000.0
+        return r.json()
+
+    def clock_skew_s(self, refresh: bool = False) -> float:
+        """ساعة Binance ناقص ساعة هذا الجهاز بالثواني (موجب = ساعة الجهاز متأخرة). تُقاس ثم تُحدَّث كل نصف ساعة.
+        دقة التقدير ± نصف زمن الرد؛ إن كان الرد بطيئًا (اتصال بارد) يُعاد القياس مرة ويُعتمد الأسرع.
+        عند فشل القياس تبقى آخر قيمة (أو صفر) كي لا يتوقف جلب الأسعار بسببه."""
+        now = self.clock()
+        if refresh or self._skew_at is None or now - self._skew_at > self.SKEW_TTL_S:
+            try:
+                best = None
+                for _ in range(2):
+                    t0 = self.clock(); st = float(self._get("time")["serverTime"]) / 1000.0; t1 = self.clock()
+                    if best is None or t1 - t0 < best[0]:
+                        best = (t1 - t0, st - (t0 + t1) / 2, t1)
+                    if t1 - t0 <= self.SKEW_GOOD_RTT_S:
+                        break
+                self.skew_rtt_s, self.skew_s, self._skew_at = best
+            except Exception:
+                self._skew_at = now if self.skew_s is not None else None
+        return self.skew_s or 0.0
 
     def _klines(self, interval, limit=500) -> pd.DataFrame:
-        r = self.s.get(self.BASE, params={"symbol": self.symbol, "interval": interval, "limit": limit}, timeout=10)
-        r.raise_for_status()
-        a = pd.DataFrame(r.json()).iloc[:, :6]; a.columns = ["t", "open", "high", "low", "close", "volume"]
+        a = pd.DataFrame(self._get("klines", symbol=self.symbol, interval=interval, limit=limit)).iloc[:, :6]
+        a.columns = ["t", "open", "high", "low", "close", "volume"]
         a.index = pd.to_datetime(a["t"], unit="ms", utc=True)
         return a[["open", "high", "low", "close", "volume"]].astype(float)
 
     def frames(self, now):
-        mins = {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "1D": 1440}
-        return {k: closed_only(self._klines(v), mins[k], pd.Timestamp(now)) for k, v in self.TF.items()}
+        ex_now = pd.Timestamp(now) + pd.Timedelta(seconds=self.clock_skew_s() - self.CLOSE_MARGIN_S)
+        out = {}
+        for k, interval in self.TF.items():
+            tf = pd.Timedelta(minutes=self.MIN[k])
+            df = self._cache.get(k)
+            # يُعاد الجلب فقط حين تُغلق شمعة جديدة لهذا الإطار (يقلل الطلبات من 5 إلى نحو 1 في الدورة)
+            if df is None or len(df) == 0 or ex_now >= df.index[-1] + 2 * tf:
+                df = closed_only(self._klines(interval), self.MIN[k], ex_now)
+                self._cache[k] = df
+            out[k] = df[df.index + tf <= ex_now]
+        return out
 
-    def last_price(self, now): return float(self._klines("1m", 2)["close"].iloc[-1])
+    def book_ticker(self) -> dict:
+        """أفضل عرض/طلب الآن. لا طابع زمني في رد Binance الفوري، فالوقت هو لحظة الاستلام بساعة الجهاز."""
+        j = self._get("ticker/bookTicker", symbol=self.symbol)
+        bid, ask = float(j["bidPrice"]), float(j["askPrice"])
+        if not (bid > 0 and ask >= bid):
+            raise ValueError("Binance bookTicker: bid/ask غير صالح")
+        return {"bid": bid, "ask": ask, "mid": (bid + ask) / 2, "spread": ask - bid, "latency_ms": self.last_latency_ms,
+                "time": pd.Timestamp(self.clock(), unit="s", tz="UTC"), "source": f"{self.name} {self.symbol}"}
+
+    def last_price(self, now):
+        try:
+            return self.book_ticker()["mid"]
+        except Exception:                       # بديل: إغلاق آخر شمعة دقيقة (آخر صفقة)
+            return float(self._klines("1m", 2)["close"].iloc[-1])
 
 
 class MT5Provider:
-    """أسعار Exness الفعلية عبر جسر القراءة فقط."""
+    """أسعار Exness الفعلية عبر جسر القراءة فقط. شموع MT5 مبنية على سعر Bid."""
     name = "exness-mt5"
-    def __init__(self, bridge): self.b = bridge
+    def __init__(self, bridge): self.b = bridge; self.last_tick: dict | None = None
     def frames(self, now):
         mins = {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "1D": 1440}
         return {k: closed_only(self.b.rates(k, 500), m, pd.Timestamp(now)) for k, m in mins.items()}
-    def last_price(self, now): t = self.b.tick(); return (t["bid"] + t["ask"]) / 2
+    def tick(self) -> dict:
+        self.last_tick = self.b.tick(); return self.last_tick
+    def last_price(self, now): t = self.tick(); return (t["bid"] + t["ask"]) / 2
+    def spread(self, now) -> float:
+        t = self.last_tick or self.tick(); return float(t["ask"] - t["bid"])

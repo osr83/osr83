@@ -72,3 +72,293 @@ def test_format_contains_all_required_fields():
     s = format_ar(r)
     for w in ("منطقة الدخول", "وقف الخسارة", "الهدف 1", "الهدف 3", "اللوت", "الخسارة المحتملة", "الصلاحية", "الأسباب", "شروط التأكيد", "شروط الإلغاء", "الأخبار", "الإمارات", "افتراضية"):
         assert w in s, w
+
+
+# ====================================================================== جسر القراءة فقط: القائمة البيضاء والحجب
+import re, time as _time
+import pandas as pd
+from btcpro import mt5_bridge
+from btcpro.mt5_bridge import ALLOWED, CONST_PREFIXES, mask_login
+from btcpro.data_sources import BinancePublicProvider, MT5Provider
+
+# كل دوال مكتبة MetaTrader5 الرسمية (توثيق MQL5 "Python Integration"). ما ليس في القائمة البيضاء يجب أن يُحجب.
+MT5_API = ["initialize", "login", "shutdown", "version", "last_error", "account_info", "terminal_info", "symbols_total", "symbols_get",
+           "symbol_info", "symbol_info_tick", "symbol_select", "market_book_add", "market_book_get", "market_book_release",
+           "copy_rates_from", "copy_rates_from_pos", "copy_rates_range", "copy_ticks_from", "copy_ticks_range", "orders_total",
+           "orders_get", "order_calc_margin", "order_calc_profit", "order_check", "order_send", "positions_total", "positions_get",
+           "history_orders_total", "history_orders_get", "history_deals_total", "history_deals_get"]
+READ_ONLY_14 = {"initialize", "shutdown", "symbol_info", "symbol_info_tick", "symbol_select", "copy_rates_from_pos", "account_info",
+                "last_error", "terminal_info", "version", "symbols_get", "symbols_total", "order_calc_margin", "order_calc_profit"}
+
+
+class Everything:
+    """وحدة وهمية فيها كل دوال MT5؛ أي نداء لدالة غير مسموحة يُسجَّل كي يفشل الاختبار إن وصل."""
+    TIMEFRAME_M5 = 5; ORDER_TYPE_BUY = 0; ORDER_TYPE_SELL = 1; SYMBOL_TRADE_MODE_FULL = 4; TRADE_ACTION_DEAL = 1
+    TIMEFRAME_TRAP = staticmethod(lambda *a, **k: "raw function behind a constant prefix")
+    ORDER_TYPE_BUY_TRAP = True
+    def __init__(self): self.called = []
+    def __getattr__(self, name):
+        if name in MT5_API:
+            def fn(*a, **k): self.called.append(name); return 12.5 if name.startswith("order_calc") else True
+            return fn
+        raise AttributeError(name)
+
+
+def test_whitelist_is_exactly_the_fourteen_read_and_calc_functions():
+    assert ALLOWED == READ_ONLY_14
+    assert not [n for n in ALLOWED if re.search(r"send|check|login|positions|orders_|history|book|copy_ticks", n)]
+    assert all(p.isupper() and p.replace("_", "").isalpha() for p in CONST_PREFIXES)
+    assert not [p for p in CONST_PREFIXES if p.startswith(("TRADE_ACTION", "ORDER_FILLING", "ORDER_TIME", "ORDER_STATE", "POSITION", "DEAL"))]
+
+
+def test_every_other_mt5_function_is_blocked_and_never_reaches_the_module():
+    raw = Everything(); ro = ReadOnlyMT5(raw)
+    blocked = [n for n in MT5_API if n not in READ_ONLY_14]
+    assert len(blocked) == 18 and {"order_send", "order_check", "login", "positions_get", "orders_get", "history_deals_get"} <= set(blocked)
+    for name in blocked + ["TRADE_ACTION_DEAL", "_mt5", "mt5", "anything_else"]:
+        with pytest.raises(PermissionError): getattr(ro, name)
+    for dunder in ("__dict__", "__wrapped__", "__getstate__x__"):         # بروتوكولات بايثون: غير موجودة (ولا تصل إلى الوحدة)
+        with pytest.raises(AttributeError): getattr(ro, dunder)
+    assert raw.called == []                                   # الحجب قبل الوصول إلى الوحدة لا بعده
+    for name in sorted(READ_ONLY_14): getattr(ro, name)()
+    assert sorted(raw.called) == sorted(READ_ONLY_14)
+
+
+def test_calculators_are_reachable_and_constants_must_be_plain_ints():
+    raw = Everything(); ro = ReadOnlyMT5(raw)
+    assert ro.order_calc_margin(0, "BTCUSDm", 0.01, 60000.0) == 12.5 and ro.order_calc_profit(0, "BTCUSDm", 0.01, 1.0, 2.0) == 12.5
+    assert ro.TIMEFRAME_M5 == 5 and ro.ORDER_TYPE_SELL == 1 and ro.SYMBOL_TRADE_MODE_FULL == 4
+    for trap in ("TIMEFRAME_TRAP", "ORDER_TYPE_BUY_TRAP"):                # دالة أو bool خلف بادئة ثابت: محجوبة
+        with pytest.raises(PermissionError): getattr(ro, trap)
+    with pytest.raises(AttributeError): ro.TIMEFRAME_MISSING
+
+
+def test_wrapper_cannot_be_reconfigured():
+    ro = ReadOnlyMT5(Everything())
+    for name, val in (("order_send", print), ("_get", lambda n: 1), ("x", 1)):
+        with pytest.raises(PermissionError): setattr(ro, name, val)
+    assert not hasattr(ro, "__dict__") and ReadOnlyMT5.__slots__ == ("_get",)
+    b = MT5Bridge(Everything())
+    assert isinstance(b.m, ReadOnlyMT5) and not [k for k, v in vars(b).items() if isinstance(v, Everything)]
+
+
+def test_no_trading_or_position_calls_anywhere_in_project_source():
+    root = Path(__file__).resolve().parent.parent
+    bad = re.compile(r"order_send|order_check|positions_get|positions_total|orders_get|orders_total|history_deals|history_orders|"
+                     r"TRADE_ACTION|ORDER_FILLING|market_book|\.login\(")
+    files = [p for d in ("btcpro", "scripts", "dashboard") for p in (root / d).rglob("*.py")]
+    assert len(files) > 15
+    hits = [f"{p.relative_to(root)}:{i}" for p in files for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if bad.search(line)]
+    assert hits == []
+
+
+def test_mask_login_keeps_only_last_two_digits():
+    assert mask_login(123456789) == "*******89" and mask_login("40012345") == "******45" and "400123" not in mask_login(40012345)
+    assert mask_login(7) == "**" and mask_login(42) == "**" and mask_login(None) == "**" and mask_login("") == "**" and mask_login(123) == "**23"
+
+
+# ---------------------------------------------------------------------- الاتصال: كلمة المستثمر، الالتصاق، رفض جلسة تداول
+class Acct:
+    login = 40012345; name = "Private Holder Name"; company = "Exness Technologies Ltd"; server = "Exness-MT5Trial9"
+    trade_mode = 0; margin_mode = 2; currency = "USD"; leverage = 400; balance = 100.0; equity = 100.0; credit = 0.0; margin = 0.0
+    margin_free = 100.0; margin_level = 0.0; margin_so_mode = 0; margin_so_call = 60.0; margin_so_so = 0.0
+    trade_allowed = False; trade_expert = True; limit_orders = 1024
+
+
+class ConnMT5(FakeMT5):
+    def __init__(self, trade_allowed=False, ok=True, account=True):
+        super().__init__(); self.init_args = None; self.ok = ok; self.account = account; self.shut = 0
+        self.acct = type("A", (Acct,), {"trade_allowed": trade_allowed})
+    def initialize(self, *a, **k): self.init_args = (a, k); return self.ok
+    def account_info(self): return self.acct if self.account else None
+    def shutdown(self): self.shut += 1; return True
+    def last_error(self): return (-6, "Terminal: Authorization failed")
+
+
+def env(monkeypatch, **kw):
+    for k in ("MT5_LOGIN", "MT5_INVESTOR_PASSWORD", "MT5_SERVER", "MT5_TERMINAL_PATH", "BTCPRO_ALLOW_TRADING_SESSION", "MT5_SERVER_UTC_OFFSET_HOURS"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in kw.items(): monkeypatch.setenv(k, v)
+
+
+def test_connect_with_investor_credentials_passes_them_only_to_initialize(monkeypatch):
+    env(monkeypatch, MT5_LOGIN="40012345", MT5_INVESTOR_PASSWORD="inv-SECRET-pw", MT5_SERVER="Exness-MT5Trial9")
+    m = ConnMT5(); b = MT5Bridge(m, symbol="BTCUSDm"); b.connect()
+    assert m.init_args == ((), {"login": 40012345, "password": "inv-SECRET-pw", "server": "Exness-MT5Trial9"})
+    assert b.readonly_session is True and b.attached is False
+    assert "inv-SECRET-pw" not in json.dumps({k: str(v) for k, v in vars(b).items()})          # لا تُخزَّن كلمة المرور في الجسر
+    s = b.account_summary()
+    assert s["login_masked"] == "******45" and "name" not in s and "Private Holder Name" not in json.dumps(s, default=str)
+    assert "40012345" not in json.dumps(s, default=str) and s["trade_mode_name"] == "demo" and s["margin_mode_name"] == "retail_hedging"
+
+
+def test_attach_mode_needs_no_password_at_all(monkeypatch):
+    env(monkeypatch)
+    m = ConnMT5(); b = MT5Bridge(m); b.connect(attach=True)
+    assert m.init_args == ((), {}) and b.attached is True and b.readonly_session is True
+    env(monkeypatch, MT5_TERMINAL_PATH=r"C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe")
+    m2 = ConnMT5(); MT5Bridge(m2).connect(attach=True)
+    assert m2.init_args == ((r"C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe",), {})
+
+
+def test_trading_enabled_session_is_refused_by_default(monkeypatch):
+    env(monkeypatch)
+    m = ConnMT5(trade_allowed=True); b = MT5Bridge(m)
+    with pytest.raises(RuntimeError, match="كلمة مرور المستثمر"): b.connect(attach=True)
+    assert m.shut == 1 and b.readonly_session is False
+    m2 = ConnMT5(trade_allowed=True); b2 = MT5Bridge(m2); b2.connect(attach=True, require_readonly=False)      # وضع التشخيص (exness_verify)
+    assert b2.readonly_session is False and m2.shut == 0
+    env(monkeypatch, BTCPRO_ALLOW_TRADING_SESSION="1")
+    m3 = ConnMT5(trade_allowed=True); MT5Bridge(m3).connect(attach=True); assert m3.shut == 0
+    for bad in ("order_send", "order_check", "positions_get"):                                             # الحجب قائم حتى في جلسة تداول
+        with pytest.raises(PermissionError): getattr(b2.m, bad)
+
+
+def test_connect_failures_are_clear_and_never_echo_the_password(monkeypatch):
+    env(monkeypatch, MT5_LOGIN="40012345", MT5_INVESTOR_PASSWORD="inv-SECRET-pw", MT5_SERVER="Exness-MT5Trial9")
+    with pytest.raises(RuntimeError) as e: MT5Bridge(ConnMT5(ok=False)).connect()
+    assert "Authorization failed" in str(e.value) and "inv-SECRET-pw" not in str(e.value) and "40012345" not in str(e.value)
+    with pytest.raises(RuntimeError, match="لا حساب مسجّل"): MT5Bridge(ConnMT5(account=False)).connect()
+    env(monkeypatch, MT5_LOGIN="not-a-number", MT5_INVESTOR_PASSWORD="inv-SECRET-pw", MT5_SERVER="x")
+    with pytest.raises(RuntimeError) as e2: MT5Bridge(ConnMT5()).connect()
+    assert "أرقام فقط" in str(e2.value) and "inv-SECRET-pw" not in str(e2.value) and e2.value.__cause__ is None
+
+
+# ---------------------------------------------------------------------- وقت الخادم: التيك والشموع تُصحَّح إلى UTC
+class ClockMT5(ConnMT5):
+    """خادم بتوقيت UTC+offset: وقت التيك والشموع = UTC + offset (كما في MetaTrader). كل قراءة تيك تقدّم الساعة."""
+    TIMEFRAME_M5 = 5; TIMEFRAME_M15 = 15; TIMEFRAME_H1 = 60; TIMEFRAME_H4 = 240; TIMEFRAME_D1 = 1440
+    def __init__(self, offset_h=0.0, frozen=False, lag=0.4, **kw):
+        super().__init__(**kw); self.offset = offset_h * 3600; self.frozen = frozen; self.lag = lag
+        self.t = 1_800_000_000.0; self.frozen_at = self.t - 3 * 3600
+    def clock(self): return self.t
+    def sleep(self, s): self.t += s
+    def symbol_info_tick(self, s):
+        utc = self.frozen_at if self.frozen else self.t - self.lag
+        class T: bid = 60000.0; ask = 60006.4; time = int(utc + self.offset); time_msc = int((utc + self.offset) * 1000)
+        return T
+    def copy_rates_from_pos(self, sym, tf, pos, n):
+        import numpy as np
+        step = tf * 60; last = (int(self.t) // step) * step
+        opens = np.arange(last - (n - 1) * step, last + 1, step, dtype="int64")
+        dt = np.dtype([("time", "i8"), ("open", "f8"), ("high", "f8"), ("low", "f8"), ("close", "f8"), ("tick_volume", "u8")])
+        a = np.zeros(len(opens), dt); a["time"] = opens + int(self.offset)
+        a["open"] = a["close"] = 60000.0; a["high"] = 60010.0; a["low"] = 59990.0; a["tick_volume"] = 7
+        return a
+
+
+@pytest.mark.parametrize("off", [0.0, 2.0, 3.0, 5.5, -5.0])
+def test_server_time_offset_is_measured_from_a_live_tick_and_applied(monkeypatch, off):
+    env(monkeypatch)
+    m = ClockMT5(offset_h=off); b = MT5Bridge(m, symbol="BTCUSDm", clock=m.clock); b.connect(attach=True)
+    c = b.calibrate_clock(sleep=m.sleep)
+    assert c["verified"] and c["live"] and c["offset_hours"] == off and 0 <= c["tick_age_s"] < 1 and b.clock_verified
+    tk = b.tick(); now = pd.Timestamp(m.t, unit="s", tz="UTC")
+    assert abs((now - tk["time"]).total_seconds() - 0.4) < 0.01 and abs(tk["spread"] - 6.4) < 1e-9 and tk["symbol"] == "BTCUSDm"
+    r = b.rates("5m", 10)
+    assert r.index[-1] == now.floor("5min") and list(r.columns) == ["open", "high", "low", "close", "volume"] and r["volume"].iloc[-1] == 7.0
+    fr = MT5Provider(b).frames(now)                                         # شموع مغلقة فقط: الشمعة الجارية مستبعدة
+    assert fr["5m"].index[-1] == now.floor("5min") - pd.Timedelta(minutes=5) and fr["1h"].index[-1] + pd.Timedelta(hours=1) <= now
+    p = MT5Provider(b); assert abs(p.last_price(now) - 60003.2) < 1e-9 and abs(p.spread(now) - 6.4) < 1e-9 and p.last_tick["bid"] == 60000.0
+
+
+def test_clock_is_not_trusted_when_market_is_not_ticking(monkeypatch):
+    env(monkeypatch)
+    m = ClockMT5(offset_h=3.0, frozen=True); b = MT5Bridge(m, clock=m.clock); b.connect(attach=True)
+    c = b.calibrate_clock(sleep=m.sleep)
+    assert c["verified"] is False and c["live"] is False and b.clock_verified is False and b.utc_offset_s == 0.0 and "غير مؤكد" in c["note"]
+    env(monkeypatch, MT5_SERVER_UTC_OFFSET_HOURS="3")                       # إدخال يدوي احتياطي
+    assert MT5Bridge(ClockMT5()).utc_offset_s == 10800.0
+    class NoRates(ClockMT5):
+        def copy_rates_from_pos(self, *a): return None
+    with pytest.raises(RuntimeError, match="لا شموع"): MT5Bridge(NoRates()).rates("5m")
+
+
+# ---------------------------------------------------------------------- Binance العام: data-api.binance.vision
+class Resp:
+    def __init__(self, j, status=200): self.j, self.status = j, status
+    def json(self): return self.j
+    def raise_for_status(self):
+        if self.status != 200: raise RuntimeError(f"HTTP {self.status}")
+
+
+class FakeBinance:
+    """جلسة HTTP وهمية: ساعة Binance = ساعة الجهاز + skew. الشموع تتضمن الشمعة الجارية كما في الواقع."""
+    def __init__(self, clock, skew=0.0, fail=()): self.clock, self.skew, self.fail, self.calls = clock, skew, set(fail), []
+    def get(self, url, params=None, timeout=None):
+        path = url.split("/api/v3/")[1]; self.calls.append((url, dict(params or {}), timeout)); self.clock.t += 0.05
+        if path in self.fail: return Resp({}, 403)
+        ex = self.clock.t + self.skew
+        if path == "time": return Resp({"serverTime": int(ex * 1000)})
+        if path == "ticker/bookTicker": return Resp({"symbol": "BTCUSDT", "bidPrice": "43185.83000000", "bidQty": "1.2", "askPrice": "43185.84000000", "askQty": "0.5"})
+        mins = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440}[params["interval"]]; step = mins * 60
+        last = (int(ex) // step) * step
+        return Resp([[(last - i * step) * 1000, "100.0", "101.0", "99.0", "100.5", "3.0", 0, "0", 0, "0", "0", "0"] for i in range(params["limit"] - 1, -1, -1)])
+
+
+class T0:
+    def __init__(self, t): self.t = float(t)
+    def __call__(self): return self.t
+
+
+def test_binance_provider_uses_public_data_api_and_parses_book_ticker():
+    clk = T0(1_800_000_100); s = FakeBinance(clk); p = BinancePublicProvider(session=s, clock=clk)
+    assert BinancePublicProvider.API == "https://data-api.binance.vision/api/v3" and p.name == "binance-public"
+    t = p.book_ticker()
+    assert s.calls[0][0] == "https://data-api.binance.vision/api/v3/ticker/bookTicker" and s.calls[0][1] == {"symbol": "BTCUSDT"} and s.calls[0][2] == 10
+    assert t["bid"] == 43185.83 and t["ask"] == 43185.84 and abs(t["mid"] - 43185.835) < 1e-9 and abs(t["spread"] - 0.01) < 1e-9
+    assert abs(t["latency_ms"] - 50.0) < 1e-3 and t["source"] == "binance-public BTCUSDT" and t["time"].tzinfo is not None
+    assert abs(p.last_price(None) - 43185.835) < 1e-9 and all("binance.vision" in c[0] for c in s.calls)
+    s2 = FakeBinance(clk, fail={"ticker/bookTicker"}); p2 = BinancePublicProvider(session=s2, clock=clk)
+    with pytest.raises(RuntimeError, match="HTTP 403"): p2.book_ticker()
+    assert p2.last_price(None) == 100.5 and s2.calls[-1][1]["interval"] == "1m"            # بديل: آخر شمعة دقيقة
+    class Crossed(FakeBinance):
+        def get(self, *a, **k): return Resp({"bidPrice": "10", "askPrice": "9"})
+    with pytest.raises(ValueError): BinancePublicProvider(session=Crossed(clk), clock=clk).book_ticker()
+
+
+def test_binance_frames_are_closed_bars_only_and_cached_between_closes():
+    clk = T0(1_800_000_000 + 7 * 60 + 30); s = FakeBinance(clk); p = BinancePublicProvider(session=s, clock=clk)   # 00:07:30 بعد حد 5 دقائق
+    now = lambda: pd.Timestamp(clk.t, unit="s", tz="UTC")
+    fr = p.frames(now()); n0 = p.requests
+    assert set(fr) == {"5m", "15m", "1h", "4h", "1D"} and n0 == 6                           # time + 5 إطارات
+    for k, mins in p.MIN.items():
+        assert fr[k].index[-1] + pd.Timedelta(minutes=mins) <= now(), k                     # لا شمعة قيد التشكل
+        assert fr[k].index[-1] + 2 * pd.Timedelta(minutes=mins) > now(), k                  # وآخر شمعة مغلقة موجودة
+    assert len(fr["5m"]) == 499 and list(fr["5m"].columns) == ["open", "high", "low", "close", "volume"] and fr["5m"]["close"].iloc[-1] == 100.5
+    clk.t += 20; p.frames(now()); assert p.requests == n0                                    # لا شمعة جديدة: لا طلبات
+    last5 = fr["5m"].index[-1]; clk.t = (last5 + pd.Timedelta(minutes=10)).timestamp() + 1.0  # بعد الإغلاق بثانية: هامش الأمان ثانيتان
+    assert p.frames(now())["5m"].index[-1] == last5 and p.requests == n0
+    clk.t += 1.5; fr2 = p.frames(now())
+    assert fr2["5m"].index[-1] == last5 + pd.Timedelta(minutes=5) and p.requests == n0 + 1  # إطار 5m وحده أُعيد جلبه
+
+
+@pytest.mark.parametrize("skew", [-40.0, 40.0])
+def test_closed_bar_rule_follows_exchange_clock_not_device_clock(skew):
+    # الجهاز عند 00:05:10. إن كانت ساعته متقدمة 40 ث (skew=-40) فالمنصة عند 00:04:30: شمعة 00:00 لم تُغلق بعد.
+    base = 1_800_000_000 - 1_800_000_000 % 300
+    clk = T0(base + 310); s = FakeBinance(clk, skew=skew); p = BinancePublicProvider(session=s, clock=clk)
+    fr = p.frames(pd.Timestamp(clk.t, unit="s", tz="UTC")); ex_now = pd.Timestamp(clk.t + skew, unit="s", tz="UTC")
+    assert abs(p.clock_skew_s() - skew) < 0.1
+    assert fr["5m"].index[-1] + pd.Timedelta(minutes=5) <= ex_now < fr["5m"].index[-1] + pd.Timedelta(minutes=10)
+    assert fr["5m"].index[-1] == pd.Timestamp(base - (300 if skew < 0 else 0), unit="s", tz="UTC")
+
+
+def test_clock_skew_failure_does_not_stop_price_fetching():
+    clk = T0(1_800_000_400); s = FakeBinance(clk, fail={"time"}); p = BinancePublicProvider(session=s, clock=clk)
+    assert p.clock_skew_s() == 0.0 and p.skew_s is None
+    assert len(p.frames(pd.Timestamp(clk.t, unit="s", tz="UTC"))["15m"]) > 400
+    s.fail = {"klines"}; clk.t += 3600
+    with pytest.raises(RuntimeError, match="HTTP 403"): p.frames(pd.Timestamp(clk.t, unit="s", tz="UTC"))
+
+
+def test_clock_skew_is_remeasured_once_when_the_first_reply_is_slow():
+    """أول اتصال يشمل مصافحة TLS قبل إرسال الطلب: التأخير كله في الذهاب، فيميل التقدير بنصف زمن الرد. يُعاد القياس ويُعتمد الأسرع."""
+    class ColdStart(FakeBinance):
+        def get(self, url, params=None, timeout=None):
+            if not self.calls: self.clock.t += 0.9                      # مصافحة قبل وصول الطلب إلى الخادم
+            return super().get(url, params, timeout)
+    clk = T0(1_800_000_400); s = ColdStart(clk, skew=0.0); p = BinancePublicProvider(session=s, clock=clk)
+    assert abs(p.clock_skew_s()) < 0.03 and p.requests == 2 and abs(p.skew_rtt_s - 0.05) < 1e-6        # لا +0.45 ث من القياس البارد
+    assert abs(p.clock_skew_s()) < 0.03 and p.requests == 2                                             # محفوظ نصف ساعة
+    clk.t += 1801; p.clock_skew_s(); assert p.requests == 3                                             # اتصال دافئ: قياس واحد

@@ -1,0 +1,71 @@
+{
+ "made_before_tv_call": true,
+ "note": "emulate_tv prediction for margin_long=margin_short=20 (the 5x cap the script intended), written BEFORE the third TradingView call",
+ "pred": {
+  "1": {
+   "trades": 376,
+   "wins": 138,
+   "losses": 238,
+   "win_rate": 36.702127659574465,
+   "pf": 0.975813661433808,
+   "net": -626.3363835784759,
+   "commission_paid": 2361.23308767849,
+   "margin_calls": 0,
+   "n_rejected_margin": 0,
+   "gross_profit": 25269.95138500411,
+   "gross_loss": 25896.287768582588
+  },
+  "2": {
+   "trades": 343,
+   "wins": 127,
+   "losses": 216,
+   "win_rate": 37.02623906705539,
+   "pf": 0.9951504966491959,
+   "net": -113.72933189796754,
+   "commission_paid": 1997.2333761979498,
+   "margin_calls": 0,
+   "n_rejected_margin": 0,
+   "gross_profit": 23338.018954678715,
+   "gross_loss": 23451.748286576683
+  },
+  "3": {
+   "trades": 52,
+   "wins": 12,
+   "losses": 40,
+   "win_rate": 23.076923076923077,
+   "pf": 0.48492444960530057,
+   "net": -2020.202825129931,
+   "commission_paid": 317.10448122993,
+   "margin_calls": 0,
+   "n_rejected_margin": 0,
+   "gross_profit": 1901.9457287702905,
+   "gross_loss": 3922.1485539002215
+  },
+  "4": {
+   "trades": 524,
+   "wins": 177,
+   "losses": 347,
+   "win_rate": 33.778625954198475,
+   "pf": 0.8454844181707554,
+   "net": -4584.006445216655,
+   "commission_paid": 2890.59526411665,
+   "margin_calls": 2,
+   "n_rejected_margin": 0,
+   "gross_profit": 25082.946175020974,
+   "gross_loss": 29666.952620237626
+  },
+  "5": {
+   "trades": 311,
+   "wins": 117,
+   "losses": 194,
+   "win_rate": 37.62057877813505,
+   "pf": 1.0234377243566157,
+   "net": 511.1872149338337,
+   "commission_paid": 1813.5053527661698,
+   "margin_calls": 0,
+   "n_rejected_margin": 0,
+   "gross_profit": 22321.632937218652,
+   "gross_loss": 21810.445722284814
+  }
+ }
+}

@@ -1,0 +1,4 @@
+2026-12-05T20:35:47Z	data_engineer_tv_source_check.py:6:<module>	tv-vs-binance source check	5m	split=holdout	dataset=klines
+2026-12-05T20:35:56Z	data_engineer_tv_source_check_detail.py:10:<module>	tv-vs-binance source check (which bars differ)	5m	split=holdout	dataset=klines
+2026-12-05T20:22:40Z	data-engineer:manual-note	DISCLOSURE (not a loader call): while probing raw archive formats, head/tail rows of 3 holdout-dated files were printed to the agent console: spot 5m 2026-12-04 (4 rows), fundingRate 2026-11 (3 rows), metrics 2026-12-04 (3 rows). No analysis was run on them	5m	split=holdout	dataset=raw-archive-probe
+2026-12-05T20:30:50Z	data-engineer:manual-note	DISCLOSURE (not a loader call): the TradingView get-ohlcv response metadata for TVC:DXY and NASDAQ:NDX (summary.last_close of 2026-12-04 and whole-history period high/low) was printed while inspecting non-bar fields. Bar arrays were not printed	1D	split=all	dataset=macro

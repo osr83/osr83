@@ -22,3 +22,17 @@ data/*.log
 research/review/*/scratch*
 *.parquet
 *.zip
+
+# خصوصية: تقرير التدقيق يبقى محليًا ما دام المستودع عامًا (يُرفع بعد قرار المالك)
+docs/PRIVACY_AUDIT.md
+# أسرار وملفات شخصية محتملة
+.env.*
+!.env.example
+*.pem
+*.key
+screenshots/
+private/
+*.heic
+# مخلّفات SQLite والتشغيل
+data/*.db-*
+data/*.txt

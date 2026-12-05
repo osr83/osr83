@@ -14,5 +14,10 @@
   "max_drawdown_pct": 0.1,
   "max_consecutive_losses": 3,
   "max_effective_leverage": 10.0,
-  "verified": false
+  "verified": false,
+  "_paper_note": "paper_balance رصيد افتراضي للتداول الورقي، مستقل عن balance. غيّره متى شئت؛ كل تغيير يُسجَّل في سجل القرارات.",
+  "paper_balance": 1000.0,
+  "_gate_note": "بوابة مطابقة السعر عند مصدر Exness: تُحجب التوصية إذا تجاوز عمر التيك أو الفرق عن المرجع (Binance) أحد الحدين.",
+  "max_tick_age_s": 30.0,
+  "max_price_diff_bps": 10.0
 }
