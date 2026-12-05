@@ -1,0 +1,6 @@
+pandas
+numpy
+requests
+matplotlib
+pytest
+# Windows / VPS only (read-only bridge): MetaTrader5

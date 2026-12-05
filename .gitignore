@@ -1,0 +1,15 @@
+.env
+*.env
+__pycache__/
+.pytest_cache/
+data/*.db
+data/outbox.jsonl
+data/state.json
+secrets/
+*.bak
+data/sim_*
+data/charts/
+data/exness_spec.json
+dashboard/index.html
+config/account.json
+dashboard/preview.html

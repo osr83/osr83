@@ -1,0 +1,71 @@
+from __future__ import annotations
+from dataclasses import dataclass, field, asdict
+from datetime import datetime, timedelta, timezone
+from . import UAE_OFFSET_HOURS
+
+UAE = timezone(timedelta(hours=UAE_OFFSET_HOURS))
+
+
+def uae(ts) -> str:
+    return ts.astimezone(UAE).strftime("%Y-%m-%d %H:%M") + " (الإمارات)"
+
+
+@dataclass
+class Recommendation:
+    id: str
+    ts: datetime
+    decision: str                       # BUY / SELL / WAIT
+    symbol: str = "BTCUSD"
+    price: float = 0.0
+    price_source: str = ""
+    price_time: datetime | None = None
+    trade_type: str = ""
+    entry_lo: float = 0.0
+    entry_hi: float = 0.0
+    sl: float = 0.0
+    tps: list = field(default_factory=list)
+    lot: float = 0.0
+    loss_usd: float = 0.0
+    usd_per_point: float = 0.0          # lot × contract_size
+    cost_usd: float = 0.0               # سبريد + عمولة للصفقة كاملة
+    profit_usd: list = field(default_factory=list)
+    rr: list = field(default_factory=list)
+    quality: str = ""                   # عالية / متوسطة / ضعيفة
+    score: int = 0
+    reasons: list = field(default_factory=list)
+    confirm: list = field(default_factory=list)
+    cancel: list = field(default_factory=list)
+    vetoes: list = field(default_factory=list)
+    news: list = field(default_factory=list)
+    valid_until: datetime | None = None
+    kind: str = "virtual"               # virtual / real (يحدده المستخدم يدويًا)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        for k in ("ts", "price_time", "valid_until"):
+            d[k] = d[k].isoformat() if d[k] else None
+        return d
+
+
+def _lines(title, items):
+    return [f"\n{title}"] + [f"• {x}" for x in items] if items else []
+
+
+def format_ar(r: Recommendation) -> str:
+    head = {"BUY": "🟢 شراء BUY", "SELL": "🔴 بيع SELL", "WAIT": "⚪ انتظار WAIT"}[r.decision]
+    out = [f"*{r.symbol}* — {head}", f"السعر: {r.price:,.2f} ({r.price_source})",
+           f"الوقت: {uae(r.ts)}", f"النوع: {'افتراضية (محاكاة)' if r.kind == 'virtual' else 'فعلية'}"]
+    if r.decision == "WAIT":
+        out += _lines("سبب الانتظار:", r.vetoes or r.reasons)
+        out += _lines("الأخبار:", r.news)
+        return "\n".join(out)
+    out += [f"نوع الصفقة: {r.trade_type}", f"جودة الإشارة: {r.quality} (نقاط التوافق {r.score})",
+            f"منطقة الدخول: {r.entry_lo:,.2f} – {r.entry_hi:,.2f}", f"وقف الخسارة: {r.sl:,.2f}"]
+    for i, tp in enumerate(r.tps):
+        out.append(f"الهدف {i + 1}: {tp:,.2f}  (ربح صافٍ {r.profit_usd[i]:+.2f}$ | R:R {r.rr[i]:.2f})")
+    out += [f"اللوت: {r.lot:.2f}", f"الخسارة المحتملة عند الوقف: -{r.loss_usd:.2f}$ (بعد السبريد)",
+            f"الصلاحية حتى: {uae(r.valid_until)}"]
+    out += _lines("الأسباب:", r.reasons) + _lines("شروط التأكيد:", r.confirm) + _lines("شروط الإلغاء:", r.cancel)
+    out += _lines("الأخبار:", r.news)
+    out.append("\n⚠️ تحليل فقط وليس تنفيذًا. جودة الإشارة ليست احتمال نجاح مثبتًا.")
+    return "\n".join(out)

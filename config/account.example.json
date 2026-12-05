@@ -1,0 +1,18 @@
+{
+  "_note": "قيم مثالية. انسخ الملف إلى config/account.json (غير مرفوع إلى git) وضع قيم حسابك، أو دع جسر MT5 يكتبها تلقائيًا.",
+  "balance": 100.0,
+  "leverage": 400,
+  "contract_size": 1.0,
+  "min_lot": 0.01,
+  "lot_step": 0.01,
+  "max_lot": 100.0,
+  "spread": 6.4,
+  "commission_per_lot": 0.0,
+  "symbol": "BTCUSD",
+  "risk_pct": 0.01,
+  "daily_loss_limit_pct": 0.03,
+  "max_drawdown_pct": 0.1,
+  "max_consecutive_losses": 3,
+  "max_effective_leverage": 10.0,
+  "verified": false
+}

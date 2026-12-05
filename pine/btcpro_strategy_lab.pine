@@ -1,0 +1,83 @@
+//@version=6
+strategy("BTCPRO Strategy Lab", overlay=true, initial_capital=10000, commission_type=strategy.commission.percent, commission_value=0.03, pyramiding=0, default_qty_type=strategy.fixed, default_qty_value=1)
+
+mode    = input.int(1, "Strategy 1=Pullback 2=Breakout 3=MeanRev 4=Sweep 5=Momentum", minval=1, maxval=5)
+riskPct = input.float(1.0, "Risk % per trade")
+stopAtr = input.float(1.5, "Stop ATR mult")
+rr      = input.float(2.0, "Reward:Risk")
+maxBars = input.int(48, "Max bars in trade")
+
+atr14  = ta.atr(14)
+e20    = ta.ema(close, 20)
+e50    = ta.ema(close, 50)
+e200   = ta.ema(close, 200)
+rsi14  = ta.rsi(close, 14)
+[diP, diM, adxV] = ta.dmi(14, 14)
+volAvg = ta.sma(volume, 20)
+hh20   = ta.highest(high, 20)[1]
+ll20   = ta.lowest(low, 20)[1]
+[bbMid, bbUp, bbLo] = ta.bb(close, 20, 2.0)
+xUp    = ta.crossover(close, e20)
+xDn    = ta.crossunder(close, e20)
+hi10   = ta.highest(close, 10)[1]
+lo10   = ta.lowest(close, 10)[1]
+
+bool longSig  = false
+bool shortSig = false
+float stopDistL = stopAtr * atr14
+float stopDistS = stopAtr * atr14
+float tpDistL   = rr * stopDistL
+float tpDistS   = rr * stopDistS
+
+if mode == 1
+    longSig  := e50 > e200 and xUp and rsi14 > 50
+    shortSig := e50 < e200 and xDn and rsi14 < 50
+else if mode == 2
+    longSig  := close > hh20 and volume > 1.2 * volAvg and adxV > 20 and close > e200
+    shortSig := close < ll20 and volume > 1.2 * volAvg and adxV > 20 and close < e200
+else if mode == 3
+    longSig  := adxV < 20 and close < bbLo and rsi14 < 30
+    shortSig := adxV < 20 and close > bbUp and rsi14 > 70
+    tpDistL  := math.max(bbMid - close, 0.5 * atr14)
+    tpDistS  := math.max(close - bbMid, 0.5 * atr14)
+else if mode == 4
+    longSig  := low < ll20 and close > ll20 and close > open
+    shortSig := high > hh20 and close < hh20 and close < open
+    stopDistL := math.max(close - low, 0.5 * atr14) + 0.3 * atr14
+    stopDistS := math.max(high - close, 0.5 * atr14) + 0.3 * atr14
+    tpDistL   := rr * stopDistL
+    tpDistS   := rr * stopDistS
+else
+    longSig  := e20 > e50 and e50 > e200 and adxV > 25 and close > hi10
+    shortSig := e20 < e50 and e50 < e200 and adxV > 25 and close < lo10
+
+var float slL = na
+var float tpLv = na
+var float slS = na
+var float tpSv = na
+var int entryBar = na
+
+qtyFor(d) =>
+    math.max(math.min(strategy.equity * riskPct / 100.0 / d, strategy.equity * 5.0 / close), 0.0)
+
+if strategy.position_size == 0
+    if longSig
+        slL := close - stopDistL
+        tpLv := close + tpDistL
+        strategy.entry("L", strategy.long, qty = qtyFor(stopDistL))
+        entryBar := bar_index
+    else if shortSig
+        slS := close + stopDistS
+        tpSv := close - tpDistS
+        strategy.entry("S", strategy.short, qty = qtyFor(stopDistS))
+        entryBar := bar_index
+
+if strategy.position_size > 0
+    strategy.exit("xL", "L", stop = slL, limit = tpLv)
+if strategy.position_size < 0
+    strategy.exit("xS", "S", stop = slS, limit = tpSv)
+if strategy.position_size != 0 and bar_index - entryBar >= maxBars
+    strategy.close_all(comment = "time-stop")
+
+plot(e50, "EMA50", color.orange)
+plot(e200, "EMA200", color.blue)
