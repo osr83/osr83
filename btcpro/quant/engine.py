@@ -201,7 +201,8 @@ class CostModel:
 
     @staticmethod
     def preset(name: str) -> "CostModel":
-        """Named scenarios of docs/RESEARCH_PROTOCOL.md section 3 (plus "zero")."""
+        """Named scenarios of docs/RESEARCH_PROTOCOL.md section 3 (plus "zero" and the
+        sensitivity-only "bps_only" of amendment 1, item 8)."""
         try:
             return COST_PRESETS[name]
         except KeyError:
@@ -219,6 +220,12 @@ def _build_presets() -> dict[str, CostModel]:
         "exness_base": base,
         "stress2x": base.scaled(2.0, "stress2x"),
         "stress3x": base.scaled(3.0, "stress3x"),
+        # bps_only (protocol amendment 1, item 8): the relative part of exness_base alone, i.e.
+        # WITHOUT the 6.4 USD floor (a single 2024 reading that is ~9 bps at 2019-2020 prices):
+        # 1.5 bps round-trip spread + 1 bp slippage per side. SENSITIVITY ONLY: no adoption
+        # decision may rest on it until the real Exness spread has been measured.
+        "bps_only": CostModel(name="bps_only", spread_usd=0.0, spread_bps=1.5, spread_combine="max",
+                              spread_split="half_half", slippage_bps=1.0),
     }
 
 
