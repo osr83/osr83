@@ -63,6 +63,18 @@ METRICS = metrics_frame(bars().index, holes=list(range(900, 930)))
 VOL_BOUNDS = (0.0008, 0.0012)
 
 
+def macro_frame(start="2021-03-05", periods=14, seed=6):
+    """A daily series as data.load_macro gives it: index = the day, ``available_at`` = 21:00 UTC
+    of that day (the close is not known before). Weekends are missing, as in the real files."""
+    days = pd.bdate_range(start, periods=periods, tz="UTC").rename("date")
+    rng = np.random.default_rng(seed)
+    return pd.DataFrame({"close": 100.0 + np.cumsum(rng.normal(0, 0.5, periods)),
+                         "available_at": days + pd.Timedelta(hours=21)}, index=days)
+
+
+MACRO = macro_frame()
+
+
 def same(a, b):
     """NaN-aware equality of two Series / DataFrames (values and index)."""
     if isinstance(a, pd.Series):
@@ -102,6 +114,7 @@ BAR_FEATURES = {
     "regime_inputs": F.regime_inputs,
     "basic_regime": lambda d: F.basic_regime(d, vol_bounds=VOL_BOUNDS),
     "funding_asof": lambda d: F.funding_asof(FUND, d.index, 5),
+    "macro_asof": lambda d: F.macro_asof(MACRO, d.index, 5),
     "metrics_asof_raw": lambda d: F.metrics_asof(METRICS, d.index, 5),
     "metrics_asof_oi_features": lambda d: F.metrics_asof(F.oi_features(METRICS, z_window_days=2), d.index, 5),
     "asof_join_htf": lambda d: F.asof_join(_hourly_close(), 60, d.index, 5),
@@ -167,11 +180,18 @@ def test_derivative_joins_with_truncated_sources():
     """Cutting the SOURCE at the bar close (what a live system has) changes nothing either."""
     full_f = F.funding_asof(FUND, DF.index, 5)
     full_m = F.metrics_asof(METRICS, DF.index, 5)
+    full_d = F.macro_asof(MACRO, DF.index, 5)
     for k in (577, 1153, 2600):
         part = DF.iloc[:k]
         close = part.index[-1] + pd.Timedelta(minutes=5)
         same(F.funding_asof(FUND[FUND.index + pd.Timedelta(minutes=1) <= close], part.index, 5), full_f.iloc[:k])
         same(F.metrics_asof(METRICS[METRICS.index + pd.Timedelta(minutes=5) <= close], part.index, 5), full_m.iloc[:k])
+        same(F.macro_asof(MACRO[MACRO["available_at"] <= close], part.index, 5), full_d.iloc[:k])
+    # a daily close is visible from the bar that CLOSES at its available_at, not one bar earlier
+    day = MACRO.index[3]
+    seen = full_d.index[full_d["date"] == day]
+    assert seen[0] + pd.Timedelta(minutes=5) == MACRO.at[day, "available_at"]
+    assert full_d.at[seen[0], "close"] == MACRO.at[day, "close"]
 
 
 # --------------------------------------------------------------------------- sessions and DST
@@ -529,3 +549,62 @@ def test_vol_bounds_are_fitted_on_the_given_bars_only():
         F.fit_vol_bounds(df.iloc[:20])
     # the label of old bars does not move when bounds are passed in and later bars are added
     same(F.basic_regime(df.iloc[:40], vol_bounds=(lo, hi)), F.basic_regime(df, vol_bounds=(lo, hi)).iloc[:40])
+
+
+# --------------------------------------------------------------------------- empty sources
+# (independent review, 2026-12: the look-ahead gate cuts histories to a few bars, where no
+# higher-timeframe bar has closed and no settlement / metrics row / daily close exists yet;
+# the joins raised IndexError there and a causal rule could not be evaluated)
+
+def _no_rows(tz="UTC", name=None):
+    return pd.Series([], dtype="float64", index=pd.DatetimeIndex([], tz=tz), name=name)
+
+
+def test_joins_give_nan_rows_with_their_normal_columns_while_the_source_is_empty():
+    df = bars(days=2)
+    first = df.iloc[:5]                                     # 25 minutes of 5m bars: no 1h bar has closed
+    one = F.htf_feature(first, "1h", lambda h: h["close"])
+    assert isinstance(one, pd.Series) and one.index.equals(first.index) and one.isna().all()
+    two = F.htf_feature(first, "1h", lambda h: pd.DataFrame({"c": h["close"], "r": h["high"] - h["low"]}))
+    assert list(two.columns) == ["c", "r"] and two.index.equals(first.index) and two.isna().all().all()
+    assert F.htf_asof(_no_rows(), first.index, 60, 5).isna().all()
+    joined = F.asof_join(_no_rows(name="x"), 1, first, 5)
+    assert joined.name == "x" and joined.index.equals(first.index) and joined.isna().all()
+
+    full = F.funding_asof(FUND, df.index, 5)
+    none = F.funding_asof(FUND.iloc[:0], df.index, 5)
+    assert list(none.columns) == list(full.columns) and none.index.equals(df.index)
+    assert none.isna().all().all() and none.dtypes.to_dict() == full.dtypes.to_dict()
+
+    feats, no_feats = F.oi_features(METRICS), F.oi_features(METRICS.iloc[:0])
+    assert list(no_feats.columns) == list(feats.columns) and len(no_feats) == 0
+    on_bars, on_bars_none = F.metrics_asof(feats, df.index, 5), F.metrics_asof(no_feats, df.index, 5)
+    assert list(on_bars_none.columns) == list(on_bars.columns) and on_bars_none.isna().all().all()
+
+    macro = pd.DataFrame({"close": [100.0, 101.0],
+                          "available_at": pd.to_datetime(["2021-03-08 21:00", "2021-03-09 21:00"], utc=True)},
+                         index=pd.DatetimeIndex(["2021-03-08", "2021-03-09"], tz="UTC", name="date"))
+    known, unknown = F.macro_asof(macro, df.index, 5), F.macro_asof(macro.iloc[:0], df.index, 5)
+    assert list(unknown.columns) == list(known.columns) == ["close", "date", "available_at"]
+    assert unknown.isna().all().all() and unknown.dtypes.to_dict() == known.dtypes.to_dict()
+    assert list(F.macro_asof(macro.iloc[:0], df.index, 5, columns=["close"]).columns) == ["close", "date", "available_at"]
+    with pytest.raises(ValueError, match="available_at"):
+        F.macro_asof(macro.iloc[:0].drop(columns=["available_at"]), df.index, 5)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        F.macro_asof(macro.iloc[:0], df.index.tz_localize(None), 5)
+
+
+def test_a_value_appears_when_its_source_row_becomes_known_and_earlier_rows_stay_nan():
+    """Growing the source one row at a time: the bars before the first known row are NaN in
+    every version (the empty-source answer is the prefix of the later answers)."""
+    df = bars(days=2)                                       # 2021-03-08 00:00 .. 2021-03-09 23:55
+    fund = funding_frame(start="2021-03-08 08:00", periods=4)
+    with_rows = F.funding_asof(fund, df.index, 5, windows=(3,))
+    without = F.funding_asof(fund.iloc[:0], df.index, 5, windows=(3,))
+    first_seen = with_rows["funding_rate"].first_valid_index()
+    assert first_seen == pd.Timestamp("2021-03-08 08:00", tz="UTC")       # the bar that CLOSES at 08:05, lag 1 minute
+    before = df.index < first_seen
+    same(with_rows[before], without[before])
+    one_row = F.funding_asof(fund.iloc[:1], df.index, 5, windows=(3,))
+    upto = df.index < pd.Timestamp("2021-03-08 16:00", tz="UTC")          # until the second settlement is known
+    same(one_row[upto], with_rows[upto])

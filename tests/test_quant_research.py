@@ -556,6 +556,11 @@ def test_fingerprint_follows_code_and_parameters():
     assert R.trial_fingerprint(trial, planted_edge, "other")["fingerprint"] != a["fingerprint"]
     assert R.trial_fingerprint(trial, np.mean, "sha")["module_sha256"] != a["module_sha256"]
     assert R.trial_fingerprint({**trial, "notes": "text only"}, planted_edge, "sha") == a
+    # the code hash covers the trial's module and every project module it imports; btcpro.* is listed
+    # for information only (a change there is caught by the DEV replay, not by this hash)
+    assert set(a) == {"module_sha256", "modules", "code_sha256", "params_sha256", "fingerprint", "library"}
+    assert list(a["modules"]) == ["test_quant_research"] and a["modules"]["test_quant_research"] == a["module_sha256"]
+    assert "btcpro.quant.engine" in a["library"] and not any(k.startswith("btcpro") for k in a["modules"])
 
 
 # =========================================================================== D. the stage chain
@@ -1036,6 +1041,7 @@ def test_run_dev_machinery_on_a_plain_strategy_with_a_custom_logger():
     assert [k for k, _, _ in logged] == ["primary", "stress", "stress", "stress", "stress", "plateau"]
     assert logged[0][1] == "exness_base" and logged[-1][2] == {"every": 31} and out["registry_primary"] == "id1"
     assert out["lookahead"]["passed"] and out["lookahead"]["signal_cuts"] == 20
+    assert out["logged"] is True and out["lookahead"]["crashed"] is False and out["lookahead"]["first_cut"] == 31 * 24
     assert out["data"]["start"].startswith("2021-02-01") if isinstance(out["data"]["start"], str) else out["data"]["start"] == pd.Timestamp("2021-02-01", tz="UTC")
     assert out["data"]["warmup_bars"] == 31 * 24
     assert out["gate1"]["passed"] is False and out["null"]["model"] == "same_exits" and out["null"]["stage"] == 1
@@ -1057,12 +1063,15 @@ def test_degenerate_null_is_an_error_not_a_number():
             return {**sig, "stop_dist": stop.where(keep)}
         return {**sig, "stop_dist_long": stop.where(sig["long"]), "stop_dist_short": stop.where(sig["short"])}
 
-    kw = dict(timeframe="1h", rules={"bootstrap_runs": 200, "lookahead_signal_cuts": 5, "lookahead_random_cuts": 5})
+    # logger=None is the explicit opt-out of the registry (synthetic bars, nothing to record)
+    kw = dict(timeframe="1h", logger=None,
+              rules={"bootstrap_runs": 200, "lookahead_signal_cuts": 5, "lookahead_random_cuts": 5})
     with pytest.raises(R.HarnessError, match="null is degenerate"):
         R.run_dev_machinery(bars, strategy, R.research_config(engine={"time_stop_bars": 12}), **kw)
     # a thin but usable null is computed and flagged
     out = R.run_dev_machinery(bars, lambda df: strategy(df, thin=True), R.research_config(engine={"time_stop_bars": 12}), **kw)
     assert out["null"]["thin_null"] is True and 2 <= out["null"]["eligible_bars_per_trade"] < 10
+    assert out["logged"] is False and "registry_primary" in out and out["registry_primary"] is None
 
 
 def _gate1_input(n, pf=1.5, dd=10.0, net=100.0, net2=50.0, ci_low=0.001, beats=True, plateau=(True, True)):
@@ -1262,3 +1271,334 @@ def test_matched_exposure_buy_and_hold():
     short[::48] = True
     sres = run_backtest(df, make_signals(df, short=short, stop_dist=5_000.0), BTConfig.research("zero", sizing="fraction", fraction=0.5, time_stop_bars=24))
     assert stats.matched_exposure_buy_hold(df, sres, n_boot=200)["applies"] is False
+
+
+# =========================================================================== H. contracts added after the independent review
+# (the attacks themselves are tests/test_review_harness.py; these tests pin the new behaviour
+#  from the inside and check that honest code still gets through)
+
+MACH = {"timeframe": "1h", "logger": None,           # logger=None: synthetic bars, nothing to record
+        "rules": {"bootstrap_runs": 200, "lookahead_signal_cuts": 5, "lookahead_random_cuts": 5, "lookahead_hook_cuts": 30}}
+
+
+def hooked(df, min_bars=5, leak=False):
+    """Long on a clock; a position hook leaves a losing trade after ``min_bars`` bars. It reads
+    its view only (causal). With ``leak`` it looks the NEXT close up in the frame it captured."""
+    close = df["close"].to_numpy()
+    h = df.index.as_unit("ns").asi8 // HOUR_NS
+
+    def hook(view):
+        if leak:
+            j = int(df.index.get_loc(view.time))
+            if j + 1 < len(close) and close[j + 1] < close[j]:
+                view.exit_now = True
+        elif view.bars_held >= min_bars and view.close < view.entry_price:
+            view.exit_now = True
+
+    return {"long": h % 29 == 0, "stop_dist": 2.0 * range_atr(df), "engine": {"position_hook": hook}}
+
+
+def session_rule(df, ctx, every=41, stop_mult=2.0, tp_mult=2.0):
+    """The zero-edge clock rule inside a daily window only; the window goes to the null as 'eligible'."""
+    hour = df.index.hour.to_numpy()
+    inside = (hour >= 8) & (hour < 20)
+    out = zero_edge(df, ctx, every, stop_mult, tp_mult)
+    return {**out, "long": out["long"] & inside, "short": out["short"] & inside, "eligible": inside}
+
+
+def _with_trial(tmp: Path, **changes) -> SimpleNamespace:
+    """A fresh frozen workspace whose pre-registration holds one more trial: T_ZERO with ``changes``."""
+    w = workspace(tmp)
+    doc = json.loads(w.prereg.read_text(encoding="utf-8"))
+    base = next(t for t in doc["trials"] if t["id"] == "T_ZERO")
+    doc["trials"].append({**base, "id": "T_NEW", "plateau": [], **changes})
+    w.prereg.write_text(json.dumps(doc), encoding="utf-8")
+    R.freeze_prereg(1, w.prereg)
+    return w
+
+
+def _hook_run(bars, **params):
+    strategy = R.BoundStrategy(hooked, params=params)
+    strategy(bars)                                          # the full-length call hands the hook over
+    cfg = R.research_config(sides="long", engine={"time_stop_bars": 24, **strategy.extras["engine"]})
+    return R.run_dev_machinery(bars, strategy, cfg, eval_start="2021-01-15", **MACH)
+
+
+def test_a_causal_position_hook_passes_its_lookahead_check_and_a_leaking_one_does_not():
+    bars = make_market(seed=23, planted=False, end="2021-04-30 23:00")
+    ok = _hook_run(bars)
+    hook = ok["lookahead"]["hook"]
+    assert ok["lookahead"]["passed"] and ok["lookahead"]["first_cut"] == 14 * 24
+    assert hook["passed"] and hook["bars_acted"] > 0 and 10 <= hook["cuts"] <= 30 and hook["hook_calls"] > hook["cuts"]
+    assert ok["null"]["model"] == "duration" and ok["runs"]["exness_base"]["n_trades"] == hook["full_trades"]
+    bad = _hook_run(bars, leak=True)
+    assert bad["lookahead"]["passed"] is False and bad["lookahead"]["crashed"] is False and "runs" not in bad
+    assert "position hook decides differently" in bad["lookahead"]["error"] and bad["gate1"]["track"] == "rejected"
+    # a strategy that does not rebuild its hook on every call cannot be verified: rejected, never waved through
+    plain = lambda df: {k: v for k, v in hooked(df).items() if k != "engine"}             # noqa: E731
+    cfg = R.research_config(sides="long", engine={"position_hook": hooked(bars)["engine"]["position_hook"]})
+    out = R.run_dev_machinery(bars, plain, cfg, **MACH)
+    assert out["lookahead"]["passed"] is False and "cannot be checked" in out["lookahead"]["error"]
+
+
+def test_a_crash_on_a_truncated_history_is_reported_as_a_crash_not_as_a_leak(failures):
+    bars = make_market(seed=24, planted=False, end="2021-03-31 23:00")
+
+    def fragile(df):
+        if len(df) < len(bars):
+            raise KeyError("needs the whole history")
+        return zero_edge(df, None, every=29)
+
+    out = R.run_dev_machinery(bars, fragile, R.research_config(engine={"time_stop_bars": 12}), **MACH)
+    la = out["lookahead"]
+    assert la["passed"] is False and la["crashed"] is True and "a crash, not a detected leak" in la["error"]
+    assert out["gate1"]["passed"] is False and out["gate1"]["track"] == "rejected" and "runs" not in out
+    peek = failures["peek"]["lookahead"]                                # a real leak is reported as a leak
+    assert peek["passed"] is False and peek["crashed"] is False
+
+
+def test_lookahead_cuts_start_at_the_judged_window():
+    """Bars before the judged window are warm-up: no cut is placed there (a rule may be unable to
+    say anything on its first bars; the default ``first_cut=0`` keeps the old behaviour)."""
+    bars = make_market(seed=26, planted=False, end="2021-03-31 23:00")
+    cfg = R.research_config(engine={"time_stop_bars": 12})
+    seen = []
+
+    def spying(df):
+        seen.append(len(df))
+        return zero_edge(df, None, every=29)
+
+    a = 20 * 24
+    rep = engine.verify_no_lookahead(bars, spying, cfg, n_signal_cuts=10, n_random_cuts=10, first_cut=a)
+    assert rep["first_cut"] == a and min(seen) > a and max(seen) == len(bars)
+    assert rep["signal_cuts"] == 10 and rep["random_cuts"] == 10
+    seen.clear()
+    rep0 = engine.verify_no_lookahead(bars, spying, cfg, n_signal_cuts=10, n_random_cuts=10)
+    assert rep0["first_cut"] == 0 and min(seen) < a
+
+
+def test_run_dev_machinery_never_runs_unlogged_by_accident():
+    bars = make_market(seed=22, planted=False, end="2021-06-30 23:00")
+    cfg = R.research_config(engine={"time_stop_bars": 12})
+    with pytest.raises(TypeError, match="logger"):
+        R.run_dev_machinery(bars, lambda df: zero_edge(df, None, every=29), cfg, timeframe="1h")
+    lines = []
+
+    def log(kind, result, params, notes, extra=None):
+        lines.append((kind, result.cfg.costs.name, extra))
+        return f"id{len(lines)}"
+
+    def no_room_for_a_null(df):
+        sig = zero_edge(df, None, every=29)
+        stop = sig.pop("stop_dist")
+        sig.pop("tp_dist")
+        return {**sig, "stop_dist_long": stop.where(sig["long"]), "stop_dist_short": stop.where(sig["short"])}
+
+    kw = {**MACH, "logger": log}
+    with pytest.raises(R.HarnessError, match="null is degenerate"):
+        R.run_dev_machinery(bars, no_room_for_a_null, cfg, **kw)
+    # the five backtests ran before the error: they are in the registry, without a verdict
+    assert [(k, c) for k, c, _ in lines] == [("primary", "exness_base"), ("stress", "zero"), ("stress", "stress2x"),
+                                              ("stress", "stress3x"), ("stress", "bps_only")]
+    assert all(extra is None for _, _, extra in lines)
+    lines.clear()
+    out = R.run_dev_machinery(bars, lambda df: zero_edge(df, None, every=29), cfg, **kw)
+    assert out["logged"] is True and out["registry_primary"] == "id1" and len(lines) == 5
+    gate = lines[0][2]["gate"]["gate1"]                                 # the primary line carries the verdict record
+    assert gate["passed"] is out["gate1"]["passed"]
+    assert [c[0] for c in gate["criteria"]] == [c["name"] for c in out["gate1"]["criteria"]]
+    assert all(extra is None for _, _, extra in lines[1:])
+
+
+def test_decision_p_is_the_larger_of_the_net_and_the_cost_matched_p(ws, edge, failures):
+    for null in (edge["dev"]["null"], failures["zero"]["null"]):
+        assert null["p_value_rule"] == "max(p_value_net_r, p_value_cost_matched)"
+        assert null["p_value"] == max(null["p_value_net_r"], null["p_value_cost_matched"])
+        assert null["n_exceed"] == max(null["n_exceed_net_r"], null["n_exceed_cost_matched"])
+        assert null["strategy_cost_r_per_trade"] > 0 and null["null_cost_r_per_trade"] > 0
+        inputs = null["inputs"]
+        assert inputs["supplied"] == [] and inputs["null_stop_ratio_enforced"] is False
+        assert inputs["null_stop_ratio_bounds"] == list(R.NULL_STOP_RATIO_BOUNDS) and 0.5 < inputs["null_stop_ratio"] < 2.0
+    # the Arabic report says how the decision p was formed and never prints a value that sits at the floor
+    zero_md = (ws.results / "T_ZERO.dev.md").read_text(encoding="utf-8")
+    assert "حُسبت p بطريقتين" in zero_md and "المعتمدة هي الأكبر من القيمتين" in zero_md
+    assert failures["zero"]["null"]["at_floor"] is False and f"{failures['zero']['null']['p_value']:.5f}" in zero_md
+    if edge["dev"]["null"]["at_floor"]:
+        edge_md = (ws.results / "T_EDGE.dev.md").read_text(encoding="utf-8")
+        assert "كلتاهما عند أرضية الدقة" in edge_md and "p الخام = أقل من" in edge_md and "لا تُنشر كقياس" in edge_md
+
+
+def test_null_inputs_are_checked_against_the_rule_itself():
+    bars = make_market(seed=25, planted=False, end="2021-06-30 23:00")
+    cfg = R.research_config(engine={"time_stop_bars": 12})
+    raw = zero_edge(bars, None, every=29)
+    sig = engine.as_signals(raw, bars)
+    primary = run_backtest(bars, sig, cfg)
+    assert len(primary.trades) > 100
+
+    def check(extras, **kw):
+        return R._null_inputs_check(bars, sig, primary, extras, **kw)
+
+    plain = check({})
+    assert plain["supplied"] == [] and plain["null_stop_ratio_enforced"] is False and 0.8 < plain["null_stop_ratio"] < 1.25
+    assert plain["sha256"] is None                                      # nothing was handed over
+    # 1. an eligibility mask must contain every bar the rule itself traded on
+    everywhere = np.ones(len(bars), dtype=bool)
+    assert check({"eligible": everywhere})["supplied"] == ["eligible"]
+    daytime = bars.index.hour.to_numpy() < 24
+    assert len(check({"eligible": everywhere})["sha256"]) == 64
+    assert check({"eligible": everywhere})["sha256"] == check({"eligible": daytime})["sha256"]      # same content
+    assert check({"eligible": everywhere})["sha256"] != check({"eligible_long": everywhere})["sha256"]
+    third = primary.trades.iloc[3]
+    side, other = (("long", "short") if third["side"] == "long" else ("short", "long"))
+    holed = everywhere.copy()
+    holed[int(third["signal_idx"])] = False
+    assert "excludes" in refused(R.HarnessError, check, {"eligible": holed})
+    assert "excludes" in refused(R.HarnessError, check, {f"eligible_{side}": holed})
+    assert check({f"eligible_{other}": holed})["supplied"] == [f"eligible_{other}"]    # not a bar of that side
+    # 2. on its own signal bars the null must use the rule's own distances
+    quarter = engine.as_signals({**raw, "stop_dist": raw["stop_dist"] * 0.25, "tp_dist": raw["tp_dist"] * 0.25}, bars)
+    assert "another stop distance" in refused(R.HarnessError, check, {"null_signals": quarter})
+    far = engine.as_signals({**raw, "tp_dist": raw["tp_dist"] * 3.0}, bars)
+    assert "another target distance" in refused(R.HarnessError, check, {"null_signals": far})
+    # 3. elsewhere it may differ, but only inside the pre-registered bounds of the stop ratio
+    traded = np.zeros(len(bars), dtype=bool)
+    traded[primary.trades["signal_idx"].to_numpy()] = True
+    wide = engine.as_signals({**raw, "stop_dist": raw["stop_dist"].where(traded, raw["stop_dist"] * 3.0)}, bars)
+    assert "allowed 0.5..2" in refused(R.HarnessError, check, {"null_signals": wide})
+    ok = check({"null_signals": wide}, ratio_bounds=(0.5, 4.0))
+    assert ok["supplied"] == ["null_signals"] and ok["null_stop_ratio_enforced"] is True and 2.5 < ok["null_stop_ratio"] < 3.5
+
+
+def test_null_inputs_of_a_trial_must_be_pre_registered(tmp_path):
+    undeclared = _with_trial(tmp_path / "a", function="session_rule")
+    msg = refused(R.HarnessError, R.evaluate_dev, "T_NEW", **undeclared.kw)
+    assert "['eligible']" in msg and "does not" in msg and registry.count_trials(undeclared.registry) == 0
+    declared = _with_trial(tmp_path / "b", function="session_rule", null_inputs=["eligible"])
+    null = R.evaluate_dev("T_NEW", **declared.kw)["null"]
+    assert null["inputs"]["supplied"] == ["eligible"] and null["model"] == "same_exits"
+    assert len(null["inputs"]["sha256"]) == 64                          # what was handed over is on record
+    assert null["eligible_long_bars"] <= 0.5 * null["n_bars"] and null["eligible_short_bars"] <= 0.5 * null["n_bars"]
+    # the two ways of declaring: the list, or the key name in quotes inside the null_model text
+    und = R._undeclared_null_inputs
+    assert und({"null_model": "same_exits; the function returns 'eligible' = the 08-20 UTC window"}, {"eligible": 1}) == []
+    assert und({"null_model": "eligible bars only"}, {"eligible": 1, "null_signals": None}) == ["eligible"]
+    assert und({"null_model": "returns 'eligible_long'", "null_inputs": ["null_signals"]},
+               {"eligible": 1, "eligible_long": 1, "null_signals": 1}) == ["eligible"]
+    # and the pre-registration format knows both new keys
+    doc = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    doc["trials"][0].update(null_inputs=["eligible", "null_signals"], null_stop_ratio_bounds=[0.5, 3])
+    assert R.validate_prereg(doc) == []
+    doc["trials"][0]["null_inputs"] = ["eligible", "stops"]
+    doc["trials"][1]["null_inputs"] = "eligible"
+    doc["trials"][2]["null_stop_ratio_bounds"] = [2.0, 0.5]
+    doc["trials"][3]["null_stop_ratio_bounds"] = [0.5]
+    problems = R.validate_prereg(doc)
+    assert sum("null_inputs must be a list" in x for x in problems) == 2
+    assert sum("null_stop_ratio_bounds must be [low, high]" in x for x in problems) == 2 and len(problems) == 4
+
+
+def test_engine_extras_fill_only_what_the_frozen_trial_leaves_open(failures, tmp_path):
+    assert failures["peek"]["engine"]["time_stop_bars"] == 12           # T_PEEK freezes no engine block: its extras apply
+    clash = _with_trial(tmp_path / "a", function="peeking", params={"ahead": 3}, sides="long", engine={"time_stop_bars": 6})
+    msg = refused(R.HarnessError, R.evaluate_dev, "T_NEW", **clash.kw)
+    assert "time_stop_bars" in msg and "frozen" in msg and registry.count_trials(clash.registry) == 0
+    same = _with_trial(tmp_path / "b", function="peeking", params={"ahead": 3}, sides="long", engine={"time_stop_bars": 12})
+    assert R.evaluate_dev("T_NEW", **same.kw)["lookahead"]["passed"] is False      # no clash: it reaches the look-ahead gate
+
+
+def test_the_provider_behind_a_context_is_a_view_cut_like_the_context():
+    provider = R.SyntheticData(MARKET, splits=SPLITS)
+    ctx = R.ResearchContext("dev", "1h", provider=provider)
+    view = ctx.provider
+    assert view.is_synthetic and not isinstance(view, R.SyntheticData)
+    assert view.klines("1h", "dev").index.equals(ctx.klines().index) and view.bounds() == (ctx.eval_start, ctx.eval_end)
+    for split in ("val", "dev+val", "holdout", "all"):
+        with pytest.raises(R.StageError, match="its own split"):
+            view.klines("1h", split)
+        with pytest.raises(R.StageError, match="its own split"):
+            view.bounds(split)
+    cut = pd.Timestamp("2021-06-01", tz="UTC")
+    early = ctx.truncated(cut)
+    assert early.provider.klines().index[-1] == cut - pd.Timedelta(hours=1)
+    assert early.provider.klines("4h", "dev").index[-1] == cut - pd.Timedelta(hours=4)
+    assert provider.holdout_log == []
+
+
+def test_a_registry_with_lines_of_the_round_refuses_another_hash(ws, failures, tmp_path):
+    c = _clone(ws, tmp_path)
+    pre, lock = c.dir / "prereg_test.json", c.dir / "prereg_test.lock.json"
+    assert R.freeze_prereg(1, pre, registry_path=c.registry)["sha256"] == R.prereg_sha256(1, pre)    # unchanged: idempotent
+    doc = json.loads(pre.read_text(encoding="utf-8"))
+    doc["trials"][1]["params"]["every"] = 37                            # "improve" T_ZERO after its DEV result
+    pre.write_text(json.dumps(doc), encoding="utf-8")
+    lock.unlink()
+    msg = refused(R.RefreezeError, R.freeze_prereg, 1, pre, registry_path=c.registry)
+    assert "another pre-registration hash" in msg and not lock.exists()
+    assert issubclass(R.RefreezeError, R.PreregError) and issubclass(R.RefreezeError, R.StageError)
+    # frozen without the registry (the call form without registry_path): every stage still refuses
+    R.freeze_prereg(1, pre)
+    assert "another pre-registration hash" in refused(R.RefreezeError, R.evaluate_dev, "T_ZERO", **c.kw)
+    assert "another pre-registration hash" in refused(R.RefreezeError, R.evaluate_diagnostic, "T_DIAG", **c.kw)
+    with pytest.raises(R.PreregError, match="test-only"):
+        R.freeze_prereg(1, registry_path=c.registry)                    # the real file always goes with the real registry
+
+
+def test_a_path_override_cannot_point_at_the_real_registry_or_results(tmp_path):
+    w = frozen(tmp_path)
+    real = R.ROOT / "research" / "trials.jsonl"
+    size = real.stat().st_size if real.exists() else None
+    with pytest.raises(R.PreregError, match="real registry or results"):
+        R.evaluate_dev("T_ZERO", **{**w.kw, "registry_path": real})
+    with pytest.raises(R.PreregError, match="real registry or results"):
+        R.evaluate_dev("T_ZERO", **{**w.kw, "results_dir": R.ROOT / "research" / "round1" / "results"})
+    assert (real.stat().st_size if real.exists() else None) == size and not w.registry.exists()
+
+
+def test_summary_shows_an_edited_result_as_broken_never_as_a_verdict(ws, failures, edge, tmp_path):
+    c = _clone(ws, tmp_path)
+    pre = c.dir / "prereg_test.json"
+    p = c.results / "T_ZERO.dev.json"
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    doc["gate1"]["passed"] = True
+    p.write_text(json.dumps(R._seal(doc)), encoding="utf-8")            # flipped by hand AND hashed again
+    st = R.stage_reached("T_ZERO", c.results)
+    assert st["stage"] == "dev" and st["broken"] == ["dev"] and st["dev"]["broken"] is True
+    assert any("its criteria give False" in x for x in st["dev"]["problems"])
+    table = R.summary_table(1, prereg_path=pre, results_dir=c.results, registry_path=c.registry).set_index("id")
+    assert table.loc["T_ZERO", "broken"] == "dev" and pd.isna(table.loc["T_ZERO", "g1"]) and pd.isna(table.loc["T_ZERO", "n_trades_dev"])
+    assert pd.isna(table.loc["T_EDGE", "broken"]) and bool(table.loc["T_EDGE", "g1"]) is True
+    md = R.summary_markdown(1, prereg_path=pre, results_dir=c.results, registry_path=c.registry)
+    assert "ملف نتيجة تالف أو معدَّل: dev" in md and "تنبيه: 1 تجربة" in md
+    # the criteria flipped as well: each one is derived again from its own stored value
+    for c1 in doc["gate1"]["criteria"]:
+        if c1["applies"]:
+            c1["passed"] = True
+    p.write_text(json.dumps(R._seal(doc)), encoding="utf-8")
+    assert any("but its value gives False" in x for x in R.stage_reached("T_ZERO", c.results)["dev"]["problems"])
+    # without the edit the registry agrees with every result of the shared workspace
+    clean = R.summary_table(1, prereg_path=ws.prereg, results_dir=ws.results, registry_path=ws.registry)
+    assert clean["broken"].isna().all()
+
+
+def test_selfcheck_logs_as_diagnostic_by_default_and_says_when_it_does_not(tmp_path, monkeypatch):
+    """The machinery self-check, here on SYNTHETIC bars: the data provider and the registry path
+    are swapped, so no market file is read and nothing is written into the repository."""
+    bars = make_market(seed=31, planted=False, end="2021-12-31 23:00")
+    splits = {"dev": ("2021-01-01", "2021-12-31"), "val": ("2022-01-01", "2022-06-30"), "holdout": ("2022-07-01", None)}
+    canon, decoy, other = tmp_path / "canonical.jsonl", tmp_path / "decoy.jsonl", tmp_path / "other.jsonl"
+    monkeypatch.setattr(R, "RealData", lambda: R.SyntheticData(bars, splits=splits))
+    monkeypatch.setattr(R, "_canonical_registry", lambda: canon)
+    monkeypatch.setenv("BTCPRO_TRIALS_PATH", str(decoy))
+    rules = {"bootstrap_runs": 200, "lookahead_signal_cuts": 5, "lookahead_random_cuts": 5}
+    out = R.selfcheck(rules=rules)                                      # the default: logged
+    assert out["logged"] is True and out["selfcheck"]["logged_as_diagnostic"] is True
+    assert out["selfcheck"]["config_equals_pine_port"] is True and out["selfcheck"]["registry_lines_total"] == 6
+    assert kinds(canon) == {("harness_selfcheck_pine_mode5_1h", "dev", "diagnostic"): 6} and not decoy.exists()
+    lines = registry.load_trials(canon)
+    assert [r["machinery_kind"] for r in lines] == ["primary"] + ["stress"] * 5 and "gate" in lines[0]
+    quiet = R.selfcheck(log=False, rules=rules)                         # the one explicit opt-out, and it says so
+    assert quiet["logged"] is False and quiet["selfcheck"]["logged_as_diagnostic"] is False
+    assert registry.count_trials(canon) == 6
+    R.selfcheck(registry_path=other, rules=rules)
+    assert registry.count_trials(other) == 6 and registry.count_trials(canon) == 6 and not decoy.exists()

@@ -1127,7 +1127,7 @@ def _signal_difference(part: Signals, full: Signals, k: int, rtol: float):
 def verify_no_lookahead(df: pd.DataFrame, strategy, cfg: BTConfig | None = None, *,
                         cuts: list[int] | None = None, n_cuts: int = 4, rtol: float = 1e-9,
                         n_signal_cuts: int | None = 200, n_random_cuts: int | None = None,
-                        seed: int = 0) -> dict:
+                        seed: int = 0, first_cut: int = 0) -> dict:
     """Re-run ``strategy`` on truncated histories and check that the past does not change.
 
     For a cut k the strategy only receives ``df.iloc[:k]``; whatever it says about bars < k must
@@ -1151,9 +1151,16 @@ def verify_no_lookahead(df: pd.DataFrame, strategy, cfg: BTConfig | None = None,
          every trade the truncated backtest closed for a real reason (not "end") must equal the
          corresponding trade of the full run.
 
+    ``first_cut`` (default 0 = the behaviour described above) places every cut AFTER bar
+    ``first_cut``: the default full re-runs are spread evenly over (first_cut, n), only event
+    bars from ``first_cut`` on anchor a cut, and the random cuts are drawn from
+    max(2, n // 20, first_cut + 1) on. For a judged window that starts after a warm-up span
+    (the bars before it are never traded) this puts all cuts where a leak could matter; rows
+    before ``first_cut`` are still compared at every cut.
+
     Raises AssertionError with the first difference; returns a report otherwise:
     {"cuts", "trades_compared", "full_trades", "event_bars", "signal_cuts", "random_cuts",
-    "signal_checks", "min_share_detected_95"}.
+    "signal_checks", "min_share_detected_95", "first_cut"}.
 
     What a pass does and does not mean (stated, not hidden)
     * Layer 2 is a sample. A leak that changes the last rows on a share q of all bars is missed
@@ -1171,8 +1178,9 @@ def verify_no_lookahead(df: pd.DataFrame, strategy, cfg: BTConfig | None = None,
         raise TypeError("verify_no_lookahead needs the strategy callable, not precomputed signals")
     cfg = cfg or BTConfig()
     n = len(df)
+    first_cut = min(max(int(first_cut), 0), max(n - 1, 0))
     if cuts is None:
-        cuts = sorted({int(n * (i + 1) / (n_cuts + 1)) for i in range(n_cuts)} - {0, n})
+        cuts = sorted({int(first_cut + (n - first_cut) * (i + 1) / (n_cuts + 1)) for i in range(n_cuts)} - {0, n, first_cut})
     full_sig = as_signals(strategy, df)
 
     def check(k: int, layer: str) -> Signals:
@@ -1194,15 +1202,15 @@ def verify_no_lookahead(df: pd.DataFrame, strategy, cfg: BTConfig | None = None,
         if extra is not None:
             event = event | extra
     event_bars = np.flatnonzero(event)
-    event_bars = event_bars[event_bars < n - 1]          # the cut after the last bar is the full run
+    event_bars = event_bars[(event_bars < n - 1) & (event_bars >= first_cut)]   # the cut after the last bar is the full run
     n_events = int(event_bars.size)
     if n_signal_cuts is not None and event_bars.size > n_signal_cuts:
         event_bars = np.sort(rng.choice(event_bars, size=int(n_signal_cuts), replace=False))
     signal_cuts = (event_bars + 1).tolist()
-    lo = max(2, n // 20)
+    lo = max(2, n // 20, first_cut + 1)
     random_cuts: list[int] = []
     if n_random_cuts is None:
-        n_random_cuts = max(300, math.ceil(3.0 * n / n_events)) if n_events else 300
+        n_random_cuts = max(300, math.ceil(3.0 * (n - first_cut) / n_events)) if n_events else 300
     if n_random_cuts > 0 and n - 1 >= lo:
         pool = n - lo                                    # cuts lo .. n-1
         if n_random_cuts >= pool:
@@ -1246,4 +1254,5 @@ def verify_no_lookahead(df: pd.DataFrame, strategy, cfg: BTConfig | None = None,
             "event_bars": n_events, "signal_cuts": len(signal_cuts), "random_cuts": m,
             "signal_checks": len(seen),
             # share of bars a leak must touch to be caught by the random cuts 95 % of the time
-            "min_share_detected_95": (1.0 - 0.05 ** (1.0 / m)) if m else math.nan}
+            "min_share_detected_95": (1.0 - 0.05 ** (1.0 / m)) if m else math.nan,
+            "first_cut": first_cut}

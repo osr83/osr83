@@ -28,74 +28,99 @@
   "diag_random_cuts": 10,
   "seed": 20261206,
   "lookahead_random_cuts": null,
-  "harness_keys_note": "The nineteen keys above are the ones btcpro.quant.research reads from this block (its DEFAULT_RULES; a null value means 'use the harness default'). They equal the harness defaults except two. (1) spent_year_share_binding = true: a VAL-spent trial has no gate 2, so the gate-2 check 'no single year above 60% of the profit' is made binding on DEV inside gate 3 instead of being dropped (protocol T11: nothing is loosened). (2) forensics_denominator = 515: every line that was in research/trials.jsonl before round 1 (rules.multiple_testing.registry_lines_before_round1); the harness default 486 is the smaller, older count. min_lot = 0.01 here is the minimum lot of the small-account report (protocol T10); the back-test itself sizes fractionally (rules.execution.engine_base_config.min_lot = 0.0). Everything below is the plain-language rule book; where the harness has a constant (gates, null models, walk-forward) the text describes that constant, and where this file is stricter than the harness, rules.harness_gaps applies.",
+  "lookahead_hook_cuts": 60,
+  "harness_keys_note": "The twenty keys above are the ones btcpro.quant.research (version 1.1) reads from this block (its DEFAULT_RULES; a null value means 'use the harness default'). They equal the harness defaults except two. (1) spent_year_share_binding = true: a VAL-spent trial has no gate 2, so the gate-2 check 'no single year above 60% of the profit' is made binding on DEV inside gate 3 instead of being dropped (protocol T11: nothing is loosened). (2) forensics_denominator = 515: every line that was in research/trials.jsonl before round 1 (rules.multiple_testing.registry_lines_before_round1); the harness default 486 is the smaller, older count. lookahead_hook_cuts = 60 is the twentieth key, added by harness 1.1 (truncation cuts for a position hook): it is written at the harness default and no trial of this file uses a position hook. min_lot = 0.01 here is the minimum lot of the small-account report (protocol T10); the back-test itself sizes fractionally (rules.execution.engine_base_config.min_lot = 0.0). Everything below is the plain-language rule book; where the harness has a constant (gates, null models, walk-forward) the text describes that constant, and where this file is stricter than the harness, rules.harness_gaps applies.",
   "protocol": "docs/RESEARCH_PROTOCOL.md including amendment 1 (items T1..T11 = ت1..ت11). This file lowers no gate. Where it goes beyond the protocol it is only stricter (gate 4 for forensic trials, gate 6 on HOLDOUT, the buy-and-hold check, DEV re-runs, source samples, the exploratory carry rule); where the protocol text is not numeric, the reading written here is fixed before any run.",
   "analysis_only": "No real order is ever sent. Every number produced under this file is a measurement of a simulation, never a promise of profit.",
   "harness": {
-   "module": "btcpro.quant.research (HARNESS_VERSION 1.0)",
+   "module": "btcpro.quant.research (HARNESS_VERSION 1.1)",
+   "version_note": "This file was first written against harness 1.0. Before the freeze the harness was revised to 1.1 and this file was checked against it (integration check, rules.review_log.integration_check). What 1.1 changed for this file: (a) the decision p of a strategy trial is the LARGER of two p-values (rules.null_models.decision_p); (b) gate 4 of a 'forensics_486' trial is decided by Holm alone, in code (rules.harness_gaps G1); (c) the keys 'eligible', 'eligible_long', 'eligible_short' and 'null_signals' are used only when the frozen trial declares them, by the key name in quotes inside its null_model text (in this file: F4a, F4b, F6a, F6b, F6c, F14c); a function of any other trial that returns one of them is refused; the eligible mask must contain every bar the rule traded, and 'null_signals' must equal the rule's own stop and target distances on its own signal bars with a median stop ratio between 0.5 and 2.0; (d) the code fingerprint covers every project module the trial's module imports, and every later stage re-runs DEV and compares it with the stored DEV result; (e) a single-shot stage (VAL, HOLDOUT) is refused when the registry shows it already ran, even if its result file is gone; (f) each DEV result carries dev_attempts and code_changed_since_previous_dev. Precedence in both directions: where this file is stricter than the harness, rules.harness_gaps applies; where harness 1.1 is stricter than a sentence of this file, the harness verdict stands. No gate is loosened either way.",
    "single_code_path": "strategy trials: evaluate_dev -> evaluate_val (VAL-independent trials only) -> walk_forward -> robustness -> evaluate_holdout (final judge only). Diagnostic and stratified trials: evaluate_diagnostic (DEV only).",
-   "refuses": "any run without research/prereg/round1.lock.json matching this file's SHA-256, any trial id not written here, VAL before gate 1, a second VAL, VAL for a 'spent' trial, HOLDOUT before gates 1-5, changed code or parameters between stages; these refusals are the harness's own. Rules of this file that harness version 1.0 does not enforce are listed in rules.harness_gaps and are binding all the same",
+   "refuses": "any run without research/prereg/round1.lock.json matching this file's SHA-256, any trial id not written here, VAL before gate 1, a second VAL, VAL for a 'spent' trial, HOLDOUT before gates 1-5, changed code or parameters between stages; these refusals are the harness's own. Rules of this file that the harness (version 1.1 at the freeze) does not enforce are listed in rules.harness_gaps and are binding all the same",
    "strategy_contract": "fn(df, ctx, **params) returns a dict of signal columns (long, short, stop_dist, tp_dist, exit_long, exit_short) and may add 'eligible', 'eligible_long', 'eligible_short', 'null_signals'. Stop distances must exist on every bar where a random entry is allowed.",
    "diagnostic_contract": "fn(ctx, **params) returns {'events': DataFrame indexed by the open time of the decision bar with is_placebo, side and the outcome columns, 'outcomes': params['outcomes'], 'primary': params['primary']}. An event whose forward window is not complete stays in the frame with NaN outcomes. A stratified function indexes its rows by the parent's SIGNAL bar and also reports a signal whose entry bar is not in the data yet (NaN outcome), otherwise the truncation check of the harness rejects it. No threshold may be fitted on the whole sample inside a function: fitted numbers are params of this file.",
    "engine_overrides": "the optional trial key 'engine' (time_stop_bars, on_opposite) is the only BTConfig change a trial makes besides the side filter from 'sides'. Plateau neighbours run with the primary's engine settings, so no neighbour varies a time stop.",
    "side_mode": "params['side_mode'] repeats 'sides' so that a function can build its exit columns correctly; it is not a tunable parameter and is never varied."
   },
   "harness_gaps": {
-   "precedence": "Where this file is stricter than what btcpro.quant.research version 1.0 enforces, this file wins: the verdict recorded for a trial is the stricter one. Until the harness enforces an item, the family tester or the final judge checks it by hand and logs the check next to the harness output. HOLDOUT is not opened for any trial while an item that applies to it is neither enforced by the harness nor hand-checked and logged.",
+   "precedence": "Where this file is stricter than what btcpro.quant.research enforces (version 1.1 at the freeze; the column harness_v1_0 is kept as history, harness_v1_1 is the state at the freeze), this file wins: the verdict recorded for a trial is the stricter one. Until the harness enforces an item, the family tester or the final judge checks it by hand and logs the check next to the harness output. HOLDOUT is not opened for any trial while an item that applies to it is neither enforced by the harness nor hand-checked and logged.",
    "items": [
     {
      "id": "G1",
      "rule": "gate 4 for 'forensics_486' trials: only p x (515 + N_confirmatory) < 0.05 passes; no deflated-Sharpe route",
      "harness_v1_0": "research.py decides gate 4 as (Holm-adjusted p < 0.05) OR (deflated Sharpe > 0.95) without looking at the trial's denominator",
+     "harness_v1_1": "ENFORCED IN CODE: for a forensics_486 trial gate 4 passes only when the Holm-adjusted p over 515 + N_confirmatory tests is below 0.05; the deflated Sharpe is computed over 41 + 515 trials and printed as 'reported only'. Nothing is left to check by hand; the binding reading stays as a safeguard",
      "binding_reading": "if the harness prints gate 4 = pass for a forensics_486 trial whose Holm-adjusted p is >= 0.05, the recorded verdict is FAIL and HOLDOUT is not opened for it"
     },
     {
      "id": "G2",
      "rule": "gate 6 (rules.gates.gate6_holdout.added_by_this_file): a null-model p on HOLDOUT with Holm over the batch, the buy-and-hold check on HOLDOUT, and the HOLDOUT window that starts after source_sample.end",
      "harness_v1_0": "evaluate_holdout checks only profit factor >= 1.0 and net profit > 0",
+     "harness_v1_1": "unchanged: evaluate_holdout checks only profit factor >= 1.0 and net profit > 0 under exness_base (stress2x is reported); the three added conditions are computed by the final judge",
      "binding_reading": "HOLDOUT is not opened before the harness computes these three, or the final judge computes them with the harness's own null functions in the same single HOLDOUT session and logs them"
     },
     {
      "id": "G3",
      "rule": "net-long trials: the deflated Sharpe counts only on the excess over matched-exposure buy-and-hold, and the buy-and-hold check needs a confidence interval (rules.null_models.buy_and_hold_same_exposure)",
      "harness_v1_0": "deflated Sharpe on the strategy's own returns; buy-and-hold compared by total return only (the interval is printed)",
+     "harness_v1_1": "unchanged: deflated Sharpe on the strategy's own daily returns; 'beats buy-and-hold' compares total returns; the interval of the mean daily excess is printed in the DEV result (buy_hold.ci_low, buy_hold.ci_high). Checked by hand",
      "binding_reading": "the stricter reading of this file decides"
     },
     {
      "id": "G4",
      "rule": "gate 5 'not assessable' when no regime bucket has 30 trades",
      "harness_v1_0": "passes when no bucket reaches 30 trades",
+     "harness_v1_1": "unchanged: gate 5 passes when no bucket reaches 30 trades; the tester reads the regime table of the robust result",
      "binding_reading": "reported as 'not assessable' (a limitation written in the verdict), never as evidence"
     },
     {
      "id": "G5",
      "rule": "rules.dev_reruns (the p of a re-run trial is multiplied)",
      "harness_v1_0": "does not count re-runs",
+     "harness_v1_1": "partly: every DEV run is logged and the DEV result carries dev_attempts (the DEV runs of the trial so far) and code_changed_since_previous_dev. The p is not multiplied and the limit of three re-runs is not enforced: both are applied by hand. An auxiliary by-hand run must NOT be logged under the trial's own id with split 'dev' and kind 'primary', because those are the lines dev_attempts counts",
      "binding_reading": "the family tester counts the DEV lines of the trial in research/trials.jsonl and applies the multiplier"
     },
     {
      "id": "G6",
      "rule": "diagnostics: direction, net-of-cost mean, 4 of 5 years, 200 control draws, counts of real events without a control (rules.diagnostics)",
      "harness_v1_0": "one control draw; verdict = causal events, interval excludes zero, adjusted p < 0.05",
+     "harness_v1_1": "unchanged: one control draw; verdict = causal events, interval excludes zero, adjusted p < 0.05",
      "binding_reading": "'supported' needs the harness verdict AND the extra conditions, computed by the family tester from the same events frame and logged"
     },
     {
      "id": "G7",
      "rule": "stratified trials are tied to the registered parent rule",
      "harness_v1_0": "the code fingerprint of a stratified trial does not include the parent's module",
+     "harness_v1_1": "partly: the fingerprint covers every project module the trial's module imports, so a stratified module that imports the parent's module is tied to the parent's code. That the pinned parent_* params equal the parent trial is still asserted by the family tester",
      "binding_reading": "the parent is pinned in params (parent_module, parent_function, parent_params, parent_sides, parent_engine); the family tester asserts they equal the parent trial of this file at run time"
     },
     {
      "id": "G8",
      "rule": "like-for-like nulls of F4a, F4b, F6a and F6b depend on the 'eligible' columns the function returns",
      "harness_v1_0": "uses whatever eligible columns the function returns",
+     "harness_v1_1": "partly: the returned keys must be declared in the trial (they are), the eligible mask must contain every bar the rule traded, 'null_signals' is checked against the rule's own distances, and a hash of these inputs is stored. The numbers of eligible bars are printed (null.eligible_long_bars, null.eligible_short_bars) but not compared with this file: that comparison stays by hand",
      "binding_reading": "the family tester asserts the DEV counts of eligible bars against this file (F4a 5,023; F4b 10,040; F6a 1,400 short / 1,418 long; F6b 427 / 412; a difference above 1% stops the trial until explained)"
     },
     {
      "id": "G9",
      "rule": "exploratory trials run on DEV only; the carry rule and the promotion accounting of rules.tiers",
      "harness_v1_0": "never lets an exploratory trial pass gate 4, but has no carry rule",
+     "harness_v1_1": "unchanged in substance: gate 4 never passes for an exploratory trial, but the harness does not refuse a VAL, walk-forward or robustness call for an exploratory strategy trial that passed the gate before it. The rule 'DEV only' is kept by the tester: for an exploratory trial only the DEV stage (strategy) or the diagnostic stage is run",
      "binding_reading": "no VAL, walk-forward on VAL or HOLDOUT call is made for an exploratory trial; the carry rule is applied by the family tester"
+    },
+    {
+     "id": "G10",
+     "rule": "stratified trials (F9a, F11a, F12a): no statement when a bucket has fewer than 30 trades (rules.null_models.bucket_split; params.min_bucket)",
+     "harness_v1_0": "does not read params.min_bucket; it prints a verdict for any bucket sizes",
+     "harness_v1_1": "unchanged",
+     "binding_reading": "the family tester reads n_real and n_placebo of the primary outcome in the result; if either is below 30 the recorded verdict is 'no statement', whatever the harness printed"
+    },
+    {
+     "id": "G11",
+     "rule": "the null model named in a strategy trial's null_model field is the one its decision p comes from (rules.null_models.selection: 'each trial's null_model field says which one applies')",
+     "harness_v1_0": "chooses the model from the function's output (exit-signal columns, on_opposite or a position hook give 'duration', anything else 'same_exits') and does not compare it with the trial text",
+     "harness_v1_1": "compares and records the result (null.preregistered_model, null.model_matches_prereg in the DEV result) but does not refuse a difference",
+     "binding_reading": "a DEV result with null.model_matches_prereg = false is not the registered test: it is an implementation error (the function expresses its exit in a way that makes the harness choose the other model), repaired under rules.dev_reruns. In practice: a trial that names 'duration' returns its exit as exit_long / exit_short columns (or carries on_opposite in its frozen engine block); a trial that names 'same_exits' returns no exit column"
     }
    ]
   },
@@ -219,10 +244,10 @@
     "reading": "for a VAL-spent trial the walk-forward runs on DEV only: it is a consistency check of the same data (is the result spread over time or made by one period?), not a new out-of-sample test"
    },
    "gate4_statistics": {
-    "statistic": "the one-sided p of the net R against the trial's harness null model on DEV (the null named in the trial's null_model field; where that field restricts the eligible bars, the restricted null is the decision null)",
+    "statistic": "the one-sided p of the net R against the trial's harness null model on DEV, as the harness computes it (version 1.1: the larger of the net-R p and the cost-matched p, rules.null_models.decision_p) (the null named in the trial's null_model field; where that field restricts the eligible bars, the restricted null is the decision null)",
     "pass": "Holm-adjusted p < 0.05 over the cumulative confirmatory family, OR deflated Sharpe ratio > 0.95 with trials = confirmatory + their plateau neighbours (11 + 30 = 41); AND, when the average exposure is net long, the buy-and-hold check of rules.null_models.buy_and_hold_same_exposure",
     "net_long": "for a trial whose time-averaged exposure is net long, the deflated-Sharpe route counts only when the ratio is computed on the daily excess return over matched-exposure buy-and-hold; if that number is not available the route is closed for the trial",
-    "forensics_486": "trials with denominator 'forensics_486' (the label is the harness's; the count is 515, see rules.multiple_testing): only p x (515 + N_confirmatory) < 0.05 passes. The deflated-Sharpe route is NOT accepted for them. BINDING READING: harness version 1.0 does not close that route by itself; if it reports gate 4 passed for such a trial while the Holm-adjusted p is >= 0.05, the recorded verdict is FAIL and HOLDOUT is not opened (rules.harness_gaps G1).",
+    "forensics_486": "trials with denominator 'forensics_486' (the label is the harness's; the count is 515, see rules.multiple_testing): only p x (515 + N_confirmatory) < 0.05 passes. The deflated-Sharpe route is NOT accepted for them. Harness 1.1 enforces this in code: for such a trial the deflated Sharpe is printed as 'reported only'. BINDING READING, kept as a safeguard (harness 1.0 did not close that route): if the harness reports gate 4 passed for such a trial while the Holm-adjusted p is >= 0.05, the recorded verdict is FAIL and HOLDOUT is not opened (rules.harness_gaps G1).",
     "decided_once": "the gate-4 decision of a trial is made once, with the family size at the time of its run, and is not re-opened when the family grows; every later report prints the adjusted p at the current cumulative size next to it",
     "exploratory": "computed and reported, never a pass"
    },
@@ -241,7 +266,7 @@
      "the HOLDOUT window of a trial starts after its source_sample.end when that end lies inside HOLDOUT (rules.data.source_samples)"
     ],
     "why": "for a VAL-spent trial, gates 1, 3, 4 and 5 look again at DEV data whose result is partly known; the only new evidence is HOLDOUT, and 'profit factor >= 1.0' alone is passed by chance about half the time",
-    "harness_status": "evaluate_holdout of harness version 1.0 checks only the protocol line. HOLDOUT is not opened until the added conditions are computed by the harness or by the final judge in the same single session (rules.harness_gaps G2).",
+    "harness_status": "evaluate_holdout (harness 1.0 and 1.1 alike) checks only the protocol line. HOLDOUT is not opened until the added conditions are computed by the harness or by the final judge in the same single session (rules.harness_gaps G2).",
     "power_warning": "HOLDOUT is about 17 months long; a slow strategy has few trades there, so a real but moderate edge can fail this gate"
    },
    "gate7_paper": "at least 4 weeks of paper trading on real Exness prices before the word 'adopted' is used",
@@ -293,7 +318,8 @@
    "selection": "automatic in the harness: 'duration' when the strategy output has exit-signal columns or the trial sets on_opposite; otherwise 'same_exits'. Each trial's null_model field says which one applies.",
    "same_exits": "btcpro.quant.stats.plan_random_entry: the same number of long and short trades in random order, random entry bars among the eligible bars of each side, the exit rule of the random bar (its stop / target distances, the time stop), the same costs, one position at a time; one-sided p on net R (protocol T4).",
    "duration": "btcpro.quant.stats.plan_duration_null: the strategy's own (side, holding length) pairs re-placed at random eligible bars; a block leaves at the open after its holding length, pays the same costs and is measured in R with the stop distance of its own random bar. It keeps the holding-time distribution and the long/short split (protocol T4). It does not cut a block at its stop, which widens the null: the test is conservative.",
-   "buy_and_hold_same_exposure": "btcpro.quant.stats.matched_exposure_buy_hold: benchmark = a constant fraction f of equity in BTC, re-balanced daily, f = the strategy's time-averaged signed exposure, no costs. Binding in gate 4 whenever f > 0, and in the slow track of gate 1 (protocol T4, T5). Pass = the mean daily difference (strategy minus benchmark) is > 0 AND the lower bound of its 95% stationary-block-bootstrap interval is > 0. A higher total return alone is not enough. Harness version 1.0 compares total returns and prints the interval; the stricter reading here decides (rules.harness_gaps G3).",
+   "decision_p": "Harness 1.1 computes two one-sided p-values from the same random histories and records the LARGER one as the decision p (null.p_value in the DEV result; both parts are printed as p_value_net_r and p_value_cost_matched). (1) Net R: every random trade pays the cost of its own bar, in R of its own stop; this is the p the trial texts describe. (2) Cost-matched: the gross R of the random trades minus the strategy's own cost in R ('same_exits': the mean cost of the strategy's trades of that side; 'duration': the cost of the very trade the block re-places). The second guards against a rule whose entries sit on wide-stop bars, where a fixed-dollar cost is a smaller share of the stop. Wherever a trial says 'One-sided p on net R; this is THE decision p', the decision p is this harness number. It is never smaller than the net-R p alone, so nothing is loosened; the thresholds are unchanged. The two-stage Monte Carlo rule counts the exceedances of the larger p. The result also prints null_trades_share (the mean number of trades a random history manages to place, divided by the strategy's) and the flag thin_null (fewer than 10 eligible bars per trade); both are reported next to every p.",
+   "buy_and_hold_same_exposure": "btcpro.quant.stats.matched_exposure_buy_hold: benchmark = a constant fraction f of equity in BTC, re-balanced daily, f = the strategy's time-averaged signed exposure, no costs. Binding in gate 4 whenever f > 0, and in the slow track of gate 1 (protocol T4, T5). Pass = the mean daily difference (strategy minus benchmark) is > 0 AND the lower bound of its 95% stationary-block-bootstrap interval is > 0. A higher total return alone is not enough. The harness (1.0 and 1.1 alike) compares total returns and prints the interval; the stricter reading here decides (rules.harness_gaps G3).",
    "matched_control": "diagnostics: AT MOST one control per real event, as written in the trial (is_placebo = True); btcpro.quant.research.placebo_test gives the difference of means, a stationary-block-bootstrap 95% CI (mean block n^(1/3)) and a label-permutation p. Because events cluster in time the CI is read first. If no control is found for a real event, the REAL event stays in the events frame without a control: a real event is never removed because of its control, so the two groups may differ in size (expected sizes are in rules.power). Spacing and control draws: rules.diagnostics.overlap and control_draws.",
    "bucket_split": "stratified trials: the same placebo_test on the two buckets of the parent's trades (outcome r_multiple); buckets below 30 trades give no statement.",
    "like_for_like": "a random entry must be comparable with the real one. Where a trial's null_model field restricts the eligible bars (F4a, F4b: the same session window; F6a, F6b: big bars of the same direction), that restricted null is THE decision null and the any-bar null is reported as secondary. If the harness refuses a restricted null (fewer than 2 eligible bars per trade on a side), the widening written in the trial is applied once and logged; nothing else may be changed."
@@ -457,7 +483,7 @@
   },
   "addenda": "any trial, combination, conditioned variant or ML candidate not written in this file needs a new frozen addendum before it is run (protocol T1). An addendum is a NEW file, research/prereg/round<N>.json, with its own SHA-256 lock; this file is never edited after its freeze. The harness refuses unregistered ids and a file whose hash changed. Families are cumulative across files; a gate-4 decision already made is not re-opened (rules.gates.gate4_statistics.decided_once).",
   "dev_reruns": "A registered trial is run on DEV once. A re-run is allowed only to repair an implementation error (the code did not do what this file says), a data-loading error or a harness error; never because a result was disappointing. Every re-run is a new line in research/trials.jsonl with the reason and the code hash before and after. Once a first complete DEV result of a confirmatory trial exists (gate-1 numbers or a decision p), each later re-run multiplies that trial's decision p by (1 + the number of such re-runs) before the Holm step, and after three such re-runs the trial is closed as 'not assessable' in this round. A change of a rule, a parameter, a null model or an eligible set is not a re-run: it is a new trial and needs a frozen addendum. The first complete result is kept and reported next to the final one.",
-  "analyses_val_rule": "Analyses (R1..R5, M1..M5) adopt no strategy. An analysis may look at VAL once, only after its DEV criteria are met and written down, and only when the orchestrator opens that stage. R5 looks at VAL only for trials that passed gate 2 themselves. A conditioned variant, an ML-filtered rule or a model candidate that comes out of an analysis is a NEW hypothesis: it needs a later frozen addendum, DEV is spent for it, and VAL is spent for it too if the analysis already looked at VAL for that variant.",
+  "analyses_val_rule": "Analyses (R1..R5, M1..M6; M6 runs nothing in this round) adopt no strategy. An analysis may look at VAL once, only after its DEV criteria are met and written down, and only when the orchestrator opens that stage. R5 looks at VAL only for trials that passed gate 2 themselves. A conditioned variant, an ML-filtered rule or a model candidate that comes out of an analysis is a NEW hypothesis: it needs a later frozen addendum, DEV is spent for it, and VAL is spent for it too if the analysis already looked at VAL for that variant.",
   "caps": {
    "confirmatory_max": 24,
    "exploratory_max": 30,
@@ -694,7 +720,8 @@
    "The order of events for the 4h Donchian rules: docs/LITERATURE_REVIEW_AR.md (H1) listed them before the forensic results were written, but both files entered git in the same commit, so the order cannot be proven. Protocol T2 is therefore applied strictly to every 4h trend or band trial.",
    "research/holdout_access.log held 4 entries before this file (two loader calls with split = holdout on 5m klines by a data-source check, two manual disclosure notes; 2026-12-05). No hypothesis of this file was evaluated on HOLDOUT (rules.data.holdout_log).",
    "quantpedia.com and arxiv.org could not be reached while this file was written. The sample periods of the Quantpedia overnight / weekend article (F5b, F5c) and of Kitron & Wengrowicz (F6a, F6b) are therefore not verified; the conservative rule of rules.data.source_samples was applied (VAL spent; HOLDOUT only after verification, or not at all).",
-   "Harness version 1.0 does not enforce every rule of this file (rules.harness_gaps). The stricter text of this file decides; HOLDOUT stays closed until each gap is closed in code or checked by hand and logged."
+   "The harness (version 1.1 at the freeze; this file was first written against 1.0) does not enforce every rule of this file (rules.harness_gaps). The stricter text of this file decides; HOLDOUT stays closed until each gap is closed in code or checked by hand and logged.",
+   "INTEGRATION CHECK (before the freeze): this file was checked against btcpro.quant.research 1.1 and btcpro.quant.features. Computed for the check, on DEV only and through ResearchContext('dev'): the number of bars per timeframe, the first dates on which the funding and open-interest features exist, the timing of each feature call, the eligible session bars of F4a and F4b, and a replay of the placement arithmetic of the random-entry null on bar positions only (how many random blocks fit; no price is read). No forward return, profit or R multiple of any hypothesis was computed, and VAL and HOLDOUT were not loaded. The check changed wording only (rules.review_log.integration_check): no hypothesis, parameter, tier, threshold, plateau neighbour or null model was changed."
   ],
   "review_log": {
    "what": "decisions of the research director on the two adversarial reviews (statistical rigour: S1..S17; implementability, causality and data: I1..I16). Nothing was run on VAL or HOLDOUT and no outcome was looked at while revising.",
@@ -899,7 +926,37 @@
      "PARTLY APPLIED",
      "F2 stop text corrected (first daily ATR on 2019-01-14). Renaming F11b and F12b was rejected: ids stay stable, a note explains that '1d' means one decision a day on 4h bars"
     ]
-   ]
+   ],
+   "integration_check": {
+    "what": "integration check of this file against btcpro.quant.research 1.1 and btcpro.quant.features, before the freeze. Wording only: no hypothesis, parameter, tier, threshold, plateau neighbour or null model was changed.",
+    "file_sha256_before": "92efadef181c46ce4638cbcefbaf1b67881101bd006f4394f404d2c92e6f213e",
+    "changes": [
+     [
+      "C1",
+      "rules.harness.module, refuses, version_note; rules.harness_gaps.precedence; gates 4 and 6; null_models.buy_and_hold_same_exposure; disclosures: the harness at the freeze is 1.1, not 1.0"
+     ],
+     [
+      "C2",
+      "rules.lookahead_hook_cuts = 60 added (the twentieth key harness 1.1 reads; equal to its default; no trial uses a position hook) and rules.harness_keys_note corrected"
+     ],
+     [
+      "C3",
+      "rules.null_models.decision_p and gate4_statistics.statistic: the decision p of harness 1.1 is the larger of the net-R p and the cost-matched p (stricter than the sentence in the trial texts)"
+     ],
+     [
+      "C4",
+      "rules.harness_gaps.items: harness_v1_1 status added to G1..G9 (G1 is now enforced in code; G5, G7, G8 partly); G10 added for the 30-trade bucket floor of stratified trials, which the harness does not read; G11 added for the case that the harness chooses another null model than the one a trial names (it records the difference, it does not refuse)"
+     ],
+     [
+      "C5",
+      "notes of F11a and F12a: the parent's back-test starts flat on effective_dev_start (how parent_trade_events works with the trial's own context)"
+     ],
+     [
+      "C6",
+      "rules.analyses_val_rule names M6"
+     ]
+    ]
+   }
   }
  },
  "trials": [
@@ -2663,7 +2720,7 @@
    "expected_trades_dev": 378,
    "falsification": "Funding is recorded as 'no value as a crowding filter' if the 95% CI of (A minus B) includes zero. Any finding only creates a hypothesis for a later frozen addendum. Exploratory: carried to a later frozen pre-registration as an 'unconfirmed candidate' only if the interval of (A minus B) excludes zero AND the two-sided permutation p multiplied by 30 is below 0.05.",
    "source": "docs/LITERATURE_REVIEW_AR.md H6-a. Schmeling, Schrimpf, Todorov (BIS WP 1087): high carry predicts crashes [high]; direction evidence is weak and mixed; K33's contrarian result rests on 6-7 cases [low].",
-   "notes": "Funding exists from 2020-01 only (protocol T7). Of 378 parent entries with funding data, about 37 fall in bucket A (25 longs above 2 bps, 12 shorts below 0). The literature threshold of 5 bps gives only about 8 long trades and is reported as a secondary line without any conclusion. All 17 high-funding episodes (3-day mean above 5 bps) of DEV are in 2020-2021: one market cycle."
+   "notes": "Funding exists from 2020-01 only (protocol T7). Of 378 parent entries with funding data, about 37 fall in bucket A (25 longs above 2 bps, 12 shorts below 0). The literature threshold of 5 bps gives only about 8 long trades and is reported as a secondary line without any conclusion. All 17 high-funding episodes (3-day mean above 5 bps) of DEV are in 2020-2021: one market cycle. CLARIFICATION (integration check): 'the parent rule on DEV, trades entered from 2020-01-04 on' is read as btcpro.quant.research.parent_trade_events does it with this trial's own context: the parent's signals are computed on all of DEV (warm-up included) and its back-test starts flat on 2020-01-04. A position the parent's full-DEV run (trial F1b) still holds on that day is therefore not in the sample, and the first trade after it can differ from F1b's own trade list. The stratified function passes its own ctx to that helper and builds no trade list of its own."
   },
   {
    "id": "F11b_funding_percentile_1d_diag",
@@ -2760,7 +2817,7 @@
    "expected_trades_dev": 295,
    "falsification": "Open interest is recorded as 'no value as a filter' if the 95% CI of (A minus B) of r_multiple includes zero. Exploratory: carried to a later frozen pre-registration as an 'unconfirmed candidate' only if the interval of (A minus B) excludes zero AND the two-sided permutation p multiplied by 30 is below 0.05.",
    "source": "docs/LITERATURE_REVIEW_AR.md H6-b. Evidence is weak: Glassnode (practitioner): high OI precedes volatility, not direction [low]; liquidation-cascade preprints: no consistent warning [medium].",
-   "notes": "Metrics start 2020-09-01 (protocol T7): 3.3 years of DEV, one cycle. Of 295 parent entries with OI data about 58 have z > 1 and about 10 have z > 2 (secondary line, no conclusion); these two counts were made with a 4h-sampled version of the same z-score, so they are approximate."
+   "notes": "Metrics start 2020-09-01 (protocol T7): 3.3 years of DEV, one cycle. Of 295 parent entries with OI data about 58 have z > 1 and about 10 have z > 2 (secondary line, no conclusion); these two counts were made with a 4h-sampled version of the same z-score, so they are approximate. CLARIFICATION (integration check): 'the parent rule on DEV, trades entered from 2020-10-05 on' is read as btcpro.quant.research.parent_trade_events does it with this trial's own context: the parent's signals are computed on all of DEV (warm-up included) and its back-test starts flat on 2020-10-05. A position the parent's full-DEV run (trial F1b) still holds on that day is therefore not in the sample, and the first trade after it can differ from F1b's own trade list. The stratified function passes its own ctx to that helper and builds no trade list of its own."
   },
   {
    "id": "F12b_oi_surge_1d_diag",

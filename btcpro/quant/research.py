@@ -148,8 +148,8 @@ from . import stats as _stats
 from . import ta as _ta
 
 __all__ = [
-    "HARNESS_VERSION", "HarnessError", "PreregError", "StageError",
-    "COST_PRESETS", "ADOPTION_PRESETS", "GATES", "DEFAULT_RULES", "ENGINE_WHITELIST",
+    "HARNESS_VERSION", "HarnessError", "PreregError", "StageError", "RefreezeError",
+    "COST_PRESETS", "ADOPTION_PRESETS", "GATES", "DEFAULT_RULES", "ENGINE_WHITELIST", "NULL_STOP_RATIO_BOUNDS",
     "prereg_file", "lock_file", "validate_prereg", "load_prereg", "prereg_sha256", "freeze_prereg",
     "verify_lock", "get_trial", "family_sizes", "required_mc_runs",
     "RealData", "SyntheticData", "ResearchContext", "BoundStrategy", "research_config",
@@ -223,6 +223,11 @@ class PreregError(HarnessError):
 
 class StageError(HarnessError):
     """A stage was asked for out of order, twice with other code, or on the wrong split."""
+
+
+class RefreezeError(PreregError, StageError):
+    """The registry holds lines of the round under another pre-registration hash: the file was
+    edited and frozen again after results existed. Both a pre-registration and a stage refusal."""
 
 
 # =========================================================================== small utilities
@@ -426,7 +431,7 @@ def _refuse_other_hash(registry_path, round_no: int, sha: str) -> None:
     other = sorted({str(r.get("prereg_sha256")) for r in _registry.load_trials(registry_path)
                     if r.get("round") == int(round_no) and r.get("prereg_sha256") not in (None, sha)})
     if other:
-        raise PreregError(
+        raise RefreezeError(
             f"the trial registry already holds lines of round {int(round_no)} evaluated under another pre-registration hash "
             f"({other[0][:12]}...; the file is now {sha[:12]}...). A pre-registration is never replaced after "
             "results exist: additions go into a new, separately frozen file (protocol amendment 1, item 1).")
@@ -1168,7 +1173,8 @@ def _null_inputs_check(bars: pd.DataFrame, sig: _engine.Signals, primary: _engin
       ``ratio_bounds``. Without ``null_signals`` the null uses the rule's own distance columns,
       so the ratio only describes where the rule trades (wide-stop or tight-stop bars) and is
       flagged, not refused: the cost-matched p-value is what answers that case.
-    Raises ``HarnessError`` on a violation; returns the numbers for the report.
+    Raises ``HarnessError`` on a violation; returns the numbers for the report, with ``sha256``
+    = a hash of exactly what was handed over (None when nothing was), stored in the DEV result.
     """
     tr = primary.trades
     n = len(bars)
@@ -1223,8 +1229,21 @@ def _null_inputs_check(bars: pd.DataFrame, sig: _engine.Signals, primary: _engin
             f"'null_signals' gives the null a median stop distance of {med_null:.6g} against {med_trade:.6g} for the strategy's "
             f"own trades (ratio {ratio:.3f}, allowed {lo:g}..{hi:g}). A null with another stop size is not the same test; "
             "pre-register 'null_stop_ratio_bounds' for the trial if the difference is intended.")
-    return {"supplied": supplied, "null_stop_median": med_null, "traded_stop_median": med_trade, "null_stop_ratio": ratio,
-            "null_stop_ratio_bounds": [lo, hi], "null_stop_ratio_outside_bounds": bool(outside),
+    digest = None
+    if supplied:                                  # what exactly was handed over, for the record of the DEV result
+        h = hashlib.sha256()
+        for name in supplied:
+            h.update(name.encode())
+            if name == "null_signals":
+                for f in fields(_engine.Signals):
+                    x = getattr(ns, f.name)
+                    h.update(f.name.encode())
+                    h.update(b"-" if x is None else np.ascontiguousarray(np.asarray(x)).tobytes())
+            else:
+                h.update(np.packbits(mask(name)).tobytes())
+        digest = h.hexdigest()
+    return {"supplied": supplied, "sha256": digest, "null_stop_median": med_null, "traded_stop_median": med_trade,
+            "null_stop_ratio": ratio, "null_stop_ratio_bounds": [lo, hi], "null_stop_ratio_outside_bounds": bool(outside),
             "null_stop_ratio_enforced": ns is not None}
 
 
@@ -1358,10 +1377,11 @@ def _hook_lookahead(df: pd.DataFrame, strategy, cfg: _engine.BTConfig, *, first_
     """Look-ahead gate of a position hook (independent review, 2026-12: a hook that read the next
     close from the frame it had captured passed the signal gate, which cannot see into it).
 
-    The hook of the full run is wrapped so that every decision is recorded: for (entry bar of
-    the trade, bar i) the stop, the target and ``exit_now`` after the hook ran. Then, for a
-    sample of bars i where the hook was called (up to half of ``n_cuts`` where it ACTED, the
-    rest elsewhere), the history is cut right after bar i, the strategy is called on that
+    The run is the judged one: the bars from ``first_cut`` on, signals computed on the whole
+    frame. The hook of the full run is wrapped so that every decision is recorded: for (entry
+    bar of the trade, bar i) the stop, the target and ``exit_now`` after the hook ran. Then,
+    for a sample of bars i where the hook was called (up to half of ``n_cuts`` where it ACTED,
+    the rest elsewhere), the history is cut right after bar i, the strategy is called on that
     prefix, the hook that THIS call returned is run by the engine on the prefix, and every one
     of its decisions must equal the full run's decision on the same bar of the same trade; the
     trades it closed for a real reason must be the full run's trades. A sampled check.
@@ -1382,24 +1402,25 @@ def _hook_lookahead(df: pd.DataFrame, strategy, cfg: _engine.BTConfig, *, first_
                                                          bool(view.exit_now) or after != before)
         return wrapped
 
-    n = len(df)
+    a, n = int(first_cut), len(df)
+    m = n - a                                     # bars of the judged window; hook indices are relative to it
     full_sig = _engine.as_signals(strategy, df)
     full_rec: dict = {}
-    full = _engine.run_backtest(df, full_sig, replace(cfg, position_hook=recording(cfg.position_hook, full_rec)))
-    acted = sorted({i for (_, i), v in full_rec.items() if v[3] and first_cut <= i < n - 1})
-    quiet = sorted({i for (_, i), v in full_rec.items() if first_cut <= i < n - 1} - set(acted))
+    full = _engine.run_backtest(df.iloc[a:], _slice_signals(full_sig, a, n),
+                                replace(cfg, position_hook=recording(cfg.position_hook, full_rec)))
+    acted = sorted({i for (_, i), v in full_rec.items() if v[3] and i < m - 1})
+    quiet = sorted({i for (_, i), v in full_rec.items() if i < m - 1} - set(acted))
     rng = np.random.default_rng(seed)
 
-    def pick(pool: list, m: int) -> list:
-        return pool if len(pool) <= m else sorted(int(x) for x in rng.choice(pool, size=m, replace=False))
+    def pick(pool: list, size: int) -> list:
+        return pool if len(pool) <= size else sorted(int(x) for x in rng.choice(pool, size=size, replace=False))
 
-    half = max(int(n_cuts) // 2, 1)
-    chosen = pick(acted, half)
+    chosen = pick(acted, max(int(n_cuts) // 2, 1))
     chosen = sorted(set(chosen) | set(pick(quiet, max(int(n_cuts) - len(chosen), 1))))
     out = {"passed": True, "crashed": False, "hook_calls": len(full_rec), "bars_acted": len(acted), "cuts": len(chosen),
            "full_trades": int(len(full.trades))}
     for i in chosen:
-        k = i + 1
+        k = a + i + 1                             # the history ends with window bar i
         part = df.iloc[:k]
         try:
             sig_k, extras_k = strategy.evaluate(part)
@@ -1407,17 +1428,18 @@ def _hook_lookahead(df: pd.DataFrame, strategy, cfg: _engine.BTConfig, *, first_
             if hook_k is None:
                 return fail(f"lookahead: the function returns no position hook when the history is cut at bar {k}")
             rec_k: dict = {}
-            res_k = _engine.run_backtest(part, sig_k, replace(cfg, position_hook=recording(hook_k, rec_k)))
+            res_k = _engine.run_backtest(part.iloc[a:], _slice_signals(sig_k, a, k),
+                                         replace(cfg, position_hook=recording(hook_k, rec_k)))
         except HarnessError:
             raise
         except Exception as exc:                              # noqa: BLE001 - reported, not hidden
-            return fail(f"lookahead check of the position hook could not be completed: the strategy or its hook raised on "
+            return fail("lookahead check of the position hook could not be completed: the strategy or its hook raised on "
                         f"the history cut at bar {k} (a crash, not a detected leak): {type(exc).__name__}: {exc}", True)
         for key in sorted(rec_k):
             ref, val = full_rec.get(key), rec_k[key]
             if ref is None or not _same(list(ref[:3]), list(val[:3])):
-                return fail(f"lookahead: the position hook decides differently at bar {key[1]} ({df.index[key[1]]}) for the trade "
-                            f"entered at bar {key[0]} when the history is cut at bar {k}: {val[:3]} against "
+                return fail(f"lookahead: the position hook decides differently at bar {a + key[1]} ({df.index[a + key[1]]}) for "
+                            f"the trade entered at bar {a + key[0]} when the history is cut at bar {k}: {val[:3]} against "
                             f"{None if ref is None else ref[:3]} in the full run (stop, target, exit_now)")
         done = res_k.trades[res_k.trades["exit_reason"] != "end"]
         ref_t = full.trades.iloc[:len(done)]
@@ -1643,7 +1665,7 @@ class _Workspace:
     round_no: int
     prereg_path: Path | None       # None = the real file
     results: Path
-    registry: Path | None
+    registry: Path                 # always explicit: research/trials.jsonl for a real round
     provider: Any
     sha: str
     doc: dict
@@ -1659,26 +1681,32 @@ class _Workspace:
 
 def _workspace(round_no: int, prereg_path=None, data_provider=None, results_dir=None, registry_path=None) -> _Workspace:
     """Resolve where things live. The real pre-registration always goes with the real data, the
-    real results directory and the real registry; a path override (tests) must bring a synthetic
-    provider, its own results directory and its own registry file."""
+    real results directory and THE registry (research/trials.jsonl, passed explicitly so that
+    $BTCPRO_TRIALS_PATH cannot divert it); a path override (tests) must bring an instance of
+    ``SyntheticData``, its own results directory and its own registry file. The registry must
+    not hold lines of this round under another pre-registration hash."""
     if prereg_path is None:
         if data_provider is not None or results_dir is not None or registry_path is not None:
             raise PreregError("data_provider / results_dir / registry_path are test-only: they need prereg_path "
                               "(a synthetic pre-registration). The real round uses the real data and paths.")
-        provider, results, registry = RealData(), ROOT / "research" / f"round{int(round_no)}" / "results", None
+        provider, results, registry = RealData(), ROOT / "research" / f"round{int(round_no)}" / "results", _canonical_registry()
     else:
         real = prereg_file(round_no).resolve()
         if Path(prereg_path).resolve() == real:
             raise PreregError("pass the real pre-registration without a path override")
-        if data_provider is None or not getattr(data_provider, "is_synthetic", False):
-            raise PreregError("a pre-registration path override is for tests only: it needs a synthetic data provider")
+        if not isinstance(data_provider, SyntheticData):
+            raise PreregError("a pre-registration path override is for tests only: it needs a synthetic data provider "
+                              "(an instance of SyntheticData; an 'is_synthetic' flag on another object is not accepted)")
         if results_dir is None or registry_path is None:
             raise PreregError("a pre-registration path override needs its own results_dir and registry_path")
         provider, results, registry = data_provider, Path(results_dir), Path(registry_path)
+        if registry.resolve() == _canonical_registry().resolve() or (ROOT / "research").resolve() in results.resolve().parents:
+            raise PreregError("a pre-registration path override must not write into the real registry or results directory")
     lock = verify_lock(round_no, prereg_path)
     doc = load_prereg(round_no, prereg_path)
+    _refuse_other_hash(registry, round_no, lock["sha256"])
     return _Workspace(int(round_no), None if prereg_path is None else Path(prereg_path), results, registry,
-                      provider, lock["sha256"], doc, _rules(doc, bool(getattr(provider, "is_synthetic", False))))
+                      provider, lock["sha256"], doc, _rules(doc, isinstance(provider, SyntheticData)))
 
 
 def _trial(ws: _Workspace, trial_id: str) -> dict:
@@ -1704,32 +1732,48 @@ def _callable(ws: _Workspace, trial: Mapping) -> Callable:
 
 
 def _family(ws: _Workspace, trial: Mapping) -> dict:
+    """Multiple-testing denominators of a trial. For a "forensics_486" trial the forensic grid is
+    counted in the Holm family AND in the Deflated Sharpe trial count, and the Deflated Sharpe
+    is reported only (``dsr_route``): Holm over the grid is its single route through gate 4."""
     fam = family_sizes(ws.round_no, ws.prereg_path)
     spent = trial.get("denominator") == "forensics_486"
     return {**fam, "holm": fam["forensics"] if spent else max(fam["confirmatory"], 1),
             "basis": "forensics_486 + confirmatory" if spent else "confirmatory (cumulative)",
-            "dsr_trials": max(fam["confirmatory"] + fam["plateau"], 1)}
+            "dsr_trials": max(fam["confirmatory"] + fam["plateau"], 1) + (fam["forensics_grid"] if spent else 0),
+            "dsr_route": "reported only" if spent else "open"}
 
 
-def _logger(ws: _Workspace, trial: Mapping, split: str, extra: dict | None = None):
-    base = {"round": ws.round_no, "family": trial.get("family"), "tier": trial.get("tier"),
-            "prereg_sha256": ws.sha, "harness": HARNESS_VERSION, **(extra or {})}
+def _line_extra(ws: _Workspace, trial: Mapping, kind: str, **more) -> dict:
+    return {"kind": kind, "round": ws.round_no, "family": trial.get("family"), "tier": trial.get("tier"),
+            "prereg_sha256": ws.sha, "harness": HARNESS_VERSION, **more}
 
-    def log(kind: str, result: _engine.BacktestResult, params: dict | None, notes: str):
+
+def _logger(ws: _Workspace, trial: Mapping, split: str):
+    """``log(kind, result, params, notes, extra=None)`` -> registry id. Always writes to the
+    workspace's registry path; ``extra`` (e.g. the gate record) is merged into the line."""
+    def log(kind: str, result: _engine.BacktestResult, params: dict | None, notes: str, extra: dict | None = None):
         rec = _registry.log_backtest(trial["id"], {**(params or trial["params"]), "tf": trial["timeframe"],
                                                    "sides": trial["sides"]},
-                                     split, result, notes=notes, path=ws.registry, extra={"kind": kind, **base})
+                                     split, result, notes=notes, path=ws.registry,
+                                     extra=_line_extra(ws, trial, kind, **(extra or {})))
         return rec["id"]
     return log
 
 
 def _read(ws: _Workspace, trial_id: str, stage: str) -> dict | None:
+    """The stored result of (trial, stage) when the FILE is sound: readable, sealed, of this
+    trial and stage, computed under the frozen pre-registration. None when there is no file."""
     p = ws.file(trial_id, stage)
     if not p.exists():
         return None
-    doc = json.loads(p.read_text(encoding="utf-8"))
-    if not _sealed_ok(doc):
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise StageError(f"{p} is unreadable: {exc}") from None
+    if not isinstance(doc, dict) or not _sealed_ok(doc):
         raise StageError(f"{p} does not match its content hash: the result file was edited")
+    if doc.get("trial_id") != trial_id or doc.get("stage") != stage:
+        raise StageError(f"{p} holds the result of another trial or stage ({doc.get('trial_id')!r}, {doc.get('stage')!r})")
     if doc.get("prereg_sha256") != ws.sha:
         raise StageError(f"{p} was computed under another pre-registration hash")
     return doc
@@ -1745,8 +1789,99 @@ def _store(ws: _Workspace, trial: Mapping, stage: str, body: dict, fp: dict, mar
     return doc
 
 
+def _witness_problems(registry_path, doc: Mapping) -> list[str]:
+    """Compare a stored result with ITS line in the append-only registry: the line must exist,
+    name the same trial and pre-registration hash, carry the same headline metrics of the
+    exness_base run (when the result has one) and the same gate record (verdict + name, value
+    and outcome of every criterion). The registry is the witness: a result file edited and
+    re-hashed does not agree with it any more."""
+    stage, tid = doc.get("stage"), doc.get("trial_id")
+    rid = doc.get("registry_id" if stage in ("wf", "robust") else "registry_primary")
+    rec = next((r for r in _registry.load_trials(registry_path) if r.get("id") == rid), None) if rid else None
+    if rec is None:
+        return [f"trial {tid}: the {stage} result has no matching registry line ({rid})"]
+    bad = []
+    if rec.get("name") != tid:
+        bad.append(f"the line belongs to {rec.get('name')!r}")
+    if rec.get("prereg_sha256") != doc.get("prereg_sha256"):
+        bad.append("another pre-registration hash")
+    base = (doc.get("runs") or {}).get("exness_base")
+    if isinstance(base, Mapping):
+        for key, value in (rec.get("metrics") or {}).items():
+            if not isinstance(value, (dict, list)) and key in base and not _same(value, base[key]):
+                bad.append(f"metric {key}: file {base[key]!r}, registry {value!r}")
+    if not _same(rec.get("gate"), _gate_record(doc, _GATE_KEYS.get(stage, ()))):
+        bad.append("the gate verdict or a criterion differs")
+    if bad:
+        return [f"trial {tid}: the {stage} result file disagrees with its registry line {rid} ({'; '.join(bad[:3])})"]
+    return []
+
+
+def _witness(ws: _Workspace, doc: Mapping) -> None:
+    bad = _witness_problems(ws.registry, doc)
+    if bad:
+        raise StageError(bad[0])
+
+
+def _verdict_problems(doc: Mapping) -> list[str]:
+    """Derive the verdicts of a stored result again: every criterion from its own value,
+    threshold and operator, every gate from its criteria, and gate 1 from the stored metrics.
+    (A criterion whose value is null cannot be derived: it was NaN or infinite; the registry
+    line is its witness.)"""
+    bad: list[str] = []
+    stage = doc.get("stage")
+    for key in _GATE_KEYS.get(stage, ()):
+        v = doc.get(key)
+        if not isinstance(v, Mapping) or not isinstance(v.get("criteria"), list):
+            bad.append(f"{key} is missing")
+            continue
+        judged = []
+        for c in v["criteria"]:
+            try:
+                applies, stored = bool(c["applies"]), c["passed"]
+                again = stored if c["value"] is None and applies else \
+                    _criterion(c["name"], c["value"], c["threshold"], c["op"], applies=applies)["passed"]
+            except (KeyError, TypeError, ValueError):
+                bad.append(f"{key}: a criterion is unreadable")
+                continue
+            if again is not stored:
+                bad.append(f"{key}.{c['name']} is stored as {stored} but its value gives {again}")
+            if applies:
+                judged.append(bool(stored))
+        derived = bool(judged) and all(judged)
+        if v.get("passed") is not derived:
+            bad.append(f"{key}.passed is stored as {v.get('passed')} but its criteria give {derived}")
+    if stage == "dev" and isinstance(doc.get("runs"), Mapping) and isinstance(doc.get("gate1"), Mapping):
+        try:
+            again = _gate1(doc, _data.TF_MINUTES[_data.canon_tf(doc["timeframe"])])
+            pairs = list(zip(doc["gate1"]["criteria"], again["criteria"], strict=True))
+        except Exception:                                         # noqa: BLE001 - an unreadable result is a broken result
+            bad.append("gate1 cannot be derived from the stored metrics")
+        else:
+            for stored, new in pairs:
+                if stored.get("name") != new["name"] or stored.get("applies") is not new["applies"]:
+                    bad.append(f"gate1 criterion {stored.get('name')!r} does not follow from the stored metrics")
+                elif new["value"] is not None and new["applies"] and (
+                        not _same(stored.get("value"), _registry._clean(new["value"])) or stored.get("passed") is not new["passed"]):
+                    bad.append(f"gate1.{new['name']} does not follow from the stored metrics")
+    return bad
+
+
+def _checked(ws: _Workspace, trial_id: str, stage: str) -> dict | None:
+    """``_read`` + the registry witness + the verdict derived again. None when there is no file."""
+    doc = _read(ws, trial_id, stage)
+    if doc is None:
+        return None
+    _witness(ws, doc)
+    bad = _verdict_problems(doc)
+    if bad:
+        raise StageError(f"{ws.file(trial_id, stage)}: the stored verdict does not follow from the stored numbers "
+                         f"({bad[0]}): the result file was edited")
+    return doc
+
+
 def _require(ws: _Workspace, trial: Mapping, stage: str, gate_key: str, fp: dict | None = None) -> dict:
-    doc = _read(ws, trial["id"], stage)
+    doc = _checked(ws, trial["id"], stage)
     if doc is None:
         raise StageError(f"trial {trial['id']}: stage {stage!r} has not been evaluated yet")
     if not (doc.get(gate_key) or {}).get("passed"):
@@ -1755,21 +1890,6 @@ def _require(ws: _Workspace, trial: Mapping, stage: str, gate_key: str, fp: dict
         raise StageError(f"trial {trial['id']}: the strategy code or parameters changed since stage {stage!r} "
                          "(fingerprint mismatch). Nothing may change after the DEV gate.")
     return doc
-
-
-def _witness(ws: _Workspace, dev: dict) -> None:
-    """The DEV result must agree with its own line in the append-only registry."""
-    rid = dev.get("registry_primary")
-    base = (dev.get("runs") or {}).get("exness_base") or {}
-    rec = next((r for r in _registry.load_trials(ws.registry) if r.get("id") == rid), None)
-    if rec is None:
-        raise StageError(f"trial {dev['trial_id']}: the DEV result has no matching registry line ({rid})")
-    m = rec.get("metrics", {})
-    same_pf = (m.get("profit_factor") is None and base.get("profit_factor") is None) or (
-        m.get("profit_factor") is not None and base.get("profit_factor") is not None
-        and math.isclose(m["profit_factor"], base["profit_factor"], rel_tol=1e-9))
-    if m.get("n_trades") != base.get("n_trades") or not same_pf:
-        raise StageError(f"trial {dev['trial_id']}: the DEV result file disagrees with its registry line {rid}")
 
 
 def _strategy_trial(trial: Mapping) -> None:
@@ -1782,9 +1902,117 @@ def _bound(ws: _Workspace, trial: Mapping, fn: Callable, ctx: ResearchContext, p
 
 
 def _cfg_for(ws: _Workspace, trial: Mapping, strategy: BoundStrategy, df: pd.DataFrame) -> _engine.BTConfig:
+    """The engine configuration of a trial. The frozen ``engine`` block wins: "engine" extras
+    returned by the function may only fill keys the trial does not define; a key set by both
+    with different values is an error (independent review, 2026-12: the extras used to override
+    the frozen block silently)."""
     strategy(df)                                                    # one full call: collects the "engine" extras
-    engine = {**(trial.get("engine") or {}), **(strategy.extras.get("engine") or {})}
-    return research_config("exness_base", sides=trial["sides"], engine=engine, rules=ws.rules)
+    frozen = dict(trial.get("engine") or {})
+    extra = dict(strategy.extras.get("engine") or {})
+    clash = sorted(k for k in extra if k in frozen and extra[k] != frozen[k])
+    if clash:
+        raise HarnessError(f"trial {trial['id']}: the function's 'engine' extras set {clash} to "
+                           f"{[extra[k] for k in clash]}, the frozen trial says {[frozen[k] for k in clash]}. The frozen "
+                           "engine block wins; the function may only fill keys the trial does not define.")
+    return research_config("exness_base", sides=trial["sides"], engine={**extra, **frozen}, rules=ws.rules)
+
+
+def _engine_unchanged(trial: Mapping, dev: Mapping, cfg: _engine.BTConfig, where: str) -> None:
+    """The engine configuration must be the one DEV stored (amendment 1, item 9: nothing changes
+    after the DEV gate; "engine" extras that depend on the data span used to slip through)."""
+    now, then = _registry._clean(cfg.to_dict()), dev.get("engine") or {}
+    if not _same(now, then):
+        keys = sorted(k for k in set(now) | set(then) if not _same(now.get(k), then.get(k)))
+        raise StageError(f"trial {trial['id']}: the engine configuration in {where} differs from the one stored by DEV "
+                         f"({', '.join(f'{k}: {then.get(k)!r} -> {now.get(k)!r}' for k in keys)}). "
+                         "Nothing may change after the DEV gate.")
+
+
+def _replay_check(ws: _Workspace, trial: Mapping, fn: Callable, dev: Mapping) -> None:
+    """Replay the frozen rule on DEV and require the signature DEV stored (``_replay_signature``):
+    the same signal arrays, the same trades, the same engine configuration. This is what
+    notices a change the code fingerprint cannot see (a library function, a data file, an
+    environment-dependent branch). It repeats a run that is already in the registry and adds
+    no line; it never loads VAL or HOLDOUT."""
+    want = dev.get("replay")
+    if not isinstance(want, Mapping):
+        raise StageError(f"trial {trial['id']}: the DEV result stores no replay signature; later stages need one")
+    ctx = ResearchContext("dev", trial["timeframe"], trial, provider=ws.provider)
+    df = ctx.klines()
+    strategy = _bound(ws, trial, fn, ctx)
+    cfg = _cfg_for(ws, trial, strategy, df)
+    _engine_unchanged(trial, dev, cfg, "the DEV replay")
+    sig_full = strategy(df)
+    a, b = _window(df, ctx.eval_start, ctx.eval_end)
+    res = _engine.run_backtest(df.iloc[a:b], _slice_signals(sig_full, a, b), cfg)
+    got = _registry._clean(_replay_signature(sig_full, res))
+    if not _same(got, dict(want), rel=1e-7):
+        diff = sorted(k for k in set(got) | set(want) if not _same(got.get(k), want.get(k), rel=1e-7))
+        raise StageError(f"trial {trial['id']}: the frozen rule no longer reproduces its own DEV run ({', '.join(diff)} differ "
+                         "from the signature stored by DEV). Code it depends on, its data or its settings changed after "
+                         "the DEV gate; nothing may change after it.")
+
+
+def _dev_closed(ws: _Workspace, trial_id: str) -> str | None:
+    """Why DEV may not be run (again) for a trial, or None. Decided from the result files AND
+    from the append-only registry: a deleted VAL result does not reopen DEV."""
+    for later in _STAGES[1:]:
+        if ws.file(trial_id, later).exists() or ws.file(trial_id, later, "started").exists():
+            return f"stage {later!r} already exists"
+    for r in _registry.load_trials(ws.registry):
+        if r.get("name") == trial_id and r.get("round") == ws.round_no:
+            split = str(r.get("split"))
+            if split in ("val", "holdout") or split.startswith(("wf:", "regime:")):
+                return f"the trial registry already holds a {split!r} line of this trial"
+    return None
+
+
+def _holdout_tag(ws: _Workspace, trial_id: str) -> str:
+    return f"gate 6, round {ws.round_no}, trial {trial_id}:"
+
+
+def _holdout_seen(ws: _Workspace, trial_id: str) -> bool:
+    """True when the HOLDOUT access log already shows a gate-6 load for this trial."""
+    tag = _holdout_tag(ws, trial_id)
+    log = getattr(ws.provider, "holdout_log", None)
+    if isinstance(log, list):
+        return any(tag in str(entry[-1]) for entry in log if entry)
+    try:
+        path = Path(_data.HOLDOUT_LOG)
+        return path.exists() and tag in path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def _single_shot(ws: _Workspace, trial_id: str, stage: str) -> dict | None:
+    """The stored result of a single-shot stage (VAL, HOLDOUT), or None when the stage may run.
+    Refuses when an earlier attempt is on record without a result: a ``.started`` marker, a
+    "primary" registry line of the trial for this split, or (HOLDOUT) an access-log entry.
+    The registry is append-only, so deleting the result file does not buy a second look."""
+    done = _checked(ws, trial_id, stage)
+    if done is not None:
+        return {**done, "stored": True}
+    why = None
+    marker = ws.file(trial_id, stage, "started")
+    if marker.exists():
+        why = f"a previous {stage.upper()} attempt started ({marker.read_text().strip()}) and left no result"
+    elif any(r.get("name") == trial_id and r.get("split") == stage and r.get("kind") == "primary"
+             and r.get("round") == ws.round_no for r in _registry.load_trials(ws.registry)):
+        why = f"the trial registry already holds a {stage.upper()} evaluation of this trial and no result file matches it"
+    elif stage == "holdout" and _holdout_seen(ws, trial_id):
+        why = "the HOLDOUT access log already shows a gate-6 load for this trial"
+    if why:
+        raise StageError(f"trial {trial_id}: {why}. This stage is single-shot: report it, do not retry silently.")
+    return None
+
+
+def _undeclared_null_inputs(trial: Mapping, extras: Mapping) -> list[str]:
+    """Null-model keys the function returned without the frozen trial declaring them: in
+    ``null_inputs`` or by the key name in quotes inside the ``null_model`` text."""
+    declared = set(trial.get("null_inputs") or [])
+    text = str(trial.get("null_model") or "")
+    declared |= {k for k in _NULL_KEYS if re.search(r"""['"]""" + k + r"""['"]""", text)}
+    return sorted(k for k in _NULL_KEYS if extras.get(k) is not None and k not in declared)
 
 
 # --------------------------------------------------------------------------- Arabic reports
@@ -1843,13 +2071,29 @@ def _md_dev(trial: Mapping, body: dict) -> str:
             lines += ["## معيار الدخول العشوائي", "",
                       f"- النموذج: `{nl['model']}`، عدد التواريخ العشوائية: {_f(nl.get('n_runs'))} (المرحلة {nl.get('stage')}).",
                       f"- R للصفقة: الاستراتيجية {_f(nl.get('observed_mean_r'), 3)}، العشوائي {_f(nl.get('null_mean_r_mean'), 3)}.",
-                      f"- تواريخ عشوائية بلغت الاستراتيجية: {_f(nl.get('n_exceed'))}. p الخام = {ptxt}.",
+                      f"- تواريخ عشوائية بلغت الاستراتيجية: {_f(nl.get('n_exceed'))}. p الخام = {ptxt}."]
+            if nl.get("at_floor"):
+                lines += ["- حُسبت p بطريقتين، وكلتاهما عند أرضية الدقة."]
+            else:
+                def part(key_p: str, key_n: str) -> str:      # a component at the floor is a bound too: not printed as a number
+                    return (f"أقل من {_f(nl.get('p_floor'), 7)}" if nl.get(key_n) == 0 else _f(nl.get(key_p), 5))
+                lines += [f"- حُسبت p بطريقتين. الأولى: الدخول العشوائي يدفع تكلفة شمعته "
+                          f"({part('p_value_net_r', 'n_exceed_net_r')}). الثانية: يدفع تكلفة الاستراتيجية نفسها لكل وحدة "
+                          f"مخاطرة ({part('p_value_cost_matched', 'n_exceed_cost_matched')})."]
+            lines += ["- المعتمدة هي الأكبر من القيمتين، حتى لا تبدو الاستراتيجية أفضل لمجرد أن تكلفتها أقل.",
                       "- قيمة p هذه قبل تصحيح تعدد الاختبارات (البوابة 4).", ""]
             if nl.get("model_matches_prereg") is False:
                 lines += [f"تنبيه: التسجيل المسبق يذكر النموذج `{nl.get('preregistered_model')}`، لكن إشارات الاستراتيجية "
                           f"اقتضت `{nl['model']}`. هذا انحراف يجب ذكره في التقرير.", ""]
             if nl.get("thin_null"):
                 lines += ["تنبيه: الشموع المتاحة للدخول العشوائي أقل من 10 لكل صفقة، فقوة هذا الاختبار ضعيفة.", ""]
+            inp = nl.get("inputs") or {}
+            if inp.get("supplied"):
+                lines += [f"الدالة سلّمت مدخلات لهذا الاختبار ({', '.join(inp['supplied'])}) وهي مذكورة في التسجيل المسبق. "
+                          f"نسبة وقف الدخول العشوائي إلى وقف صفقات الاستراتيجية: {_f(inp.get('null_stop_ratio'), 2)}.", ""]
+            elif inp.get("null_stop_ratio_outside_bounds"):
+                lines += [f"تنبيه: وقف الشموع العشوائية يختلف كثيرًا عن وقف صفقات الاستراتيجية (النسبة "
+                          f"{_f(inp.get('null_stop_ratio'), 2)}). لهذا تُعتمد p الأكبر من القيمتين.", ""]
         bh, mb = body.get("buy_hold") or {}, body.get("min_balance") or {}
         lines += ["## شراء واحتفاظ بالتعرض نفسه", "",
                   f"- متوسط التعرض: {_f(bh.get('avg_exposure'), 3)}. عائد الاستراتيجية {_f(bh.get('strategy_total_return_pct'), 1)}% "
@@ -1860,7 +2104,11 @@ def _md_dev(trial: Mapping, body: dict) -> str:
             lines.append(f"| {b} | {_f(None if s is None else s * 100, 1)}% |")
         lines += ["", f"أدنى رصيد يسمح بوضع 90% من الصفقات: {_f(mb.get('balance_for_target'), 0)}$.", ""]
     else:
-        lines += [f"رُفضت التجربة قبل أي حساب: {body['lookahead'].get('error', '')[:300]}", ""]
+        la = body["lookahead"]
+        if la.get("crashed"):
+            lines += ["تعذّر فحص التسرب: الدالة تعطّلت عند تشغيلها على بيانات مقطوعة. هذا عطل في الكود وليس تسربًا مثبتًا. "
+                      "لا تُقيَّم التجربة قبل إصلاحه.", ""]
+        lines += [f"رُفضت التجربة قبل أي حساب: {la.get('error', '')[:300]}", ""]
     return "\n".join(lines)
 
 
@@ -1877,18 +2125,21 @@ def evaluate_dev(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
     Refuses without a matching lock or for an unknown id. Runs the look-ahead gate, the five
     cost presets, the plateau neighbours, the random-entry benchmark, the bootstrap intervals,
     the matched buy-and-hold comparison and the minimum-balance analysis
-    (``run_dev_machinery``), logs every backtest to the registry and writes
-    ``<trial>.dev.json`` / ``.dev.md``. DEV may be re-run (each run is logged, the result
-    carries ``dev_attempts`` and ``code_changed_since_previous_dev``) until a later stage
-    exists for the trial. Returns the stored document.
+    (``run_dev_machinery``), logs every backtest to the registry (the primary line carries the
+    gate-1 verdict and criteria) and writes ``<trial>.dev.json`` / ``.dev.md``. DEV may be
+    re-run (each run is logged, the result carries ``dev_attempts`` and
+    ``code_changed_since_previous_dev``) until a later stage is on record for the trial, in a
+    file OR in the registry. Refused before anything is computed: "engine" extras that
+    contradict the frozen engine block, and null-model inputs (``eligible*`` /
+    ``null_signals``) that the frozen trial does not declare. Returns the stored document.
     ``prereg_path`` + ``data_provider`` + ``results_dir`` + ``registry_path`` are for tests.
     """
     ws = _workspace(round_no, prereg_path, data_provider, results_dir, registry_path)
     trial = _trial(ws, trial_id)
     _strategy_trial(trial)
-    for later in _STAGES[1:]:
-        if ws.file(trial_id, later).exists() or ws.file(trial_id, later, "started").exists():
-            raise StageError(f"trial {trial_id}: DEV is closed because stage {later!r} already exists")
+    closed = _dev_closed(ws, trial_id)
+    if closed:
+        raise StageError(f"trial {trial_id}: DEV is closed because {closed}")
     fn = _callable(ws, trial)
     fp = trial_fingerprint(trial, fn, ws.sha)
     try:
@@ -1899,13 +2150,19 @@ def evaluate_dev(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
     df = ctx.klines()                             # the whole DEV span: bars before eval_start are warm-up
     strategy = _bound(ws, trial, fn, ctx)
     cfg = _cfg_for(ws, trial, strategy, df)
+    undeclared = _undeclared_null_inputs(trial, strategy.extras)
+    if undeclared:
+        raise HarnessError(f"trial {trial_id}: the function returns {undeclared} for its own null model, but the frozen trial "
+                           "does not declare them (\"null_inputs\": [...], or the key name in quotes inside the null_model "
+                           "text). They are part of the test, not of the rule, and must be pre-registered.")
     plateau = [({**trial["params"], **p}, _bound(ws, trial, fn, ctx, {**trial["params"], **p}))
                for p in trial.get("plateau", [])]
     fam = _family(ws, trial)
     t0 = time.perf_counter()
-    body = run_dev_machinery(df, strategy, cfg, timeframe=trial["timeframe"], eval_start=ctx.eval_start,
-                             eval_end=ctx.eval_end, plateau=plateau, family_size=fam["holm"], rules=ws.rules,
-                             logger=_logger(ws, trial, "dev"))
+    body = run_dev_machinery(df, strategy, cfg, timeframe=trial["timeframe"], logger=_logger(ws, trial, "dev"),
+                             eval_start=ctx.eval_start, eval_end=ctx.eval_end, plateau=plateau, family_size=fam["holm"],
+                             rules=ws.rules,
+                             null_stop_ratio_bounds=tuple(trial.get("null_stop_ratio_bounds") or NULL_STOP_RATIO_BOUNDS))
     body["family"] = fam
     body["timings_s"]["total"] = time.perf_counter() - t0
     if (body.get("null") or {}).get("model"):
@@ -1914,9 +2171,13 @@ def evaluate_dev(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
         body["null"]["preregistered_model"] = named
         body["null"]["model_matches_prereg"] = None if named is None else bool(named == body["null"]["model"])
     if not body["lookahead"]["passed"]:
+        crashed = bool(body["lookahead"].get("crashed"))
         rec = _registry.log_trial(trial_id, {**trial["params"], "tf": trial["timeframe"]}, "dev", "none", {},
-                                  notes="REJECTED by the look-ahead gate before any backtest", path=ws.registry,
-                                  extra={"kind": "primary", "round": ws.round_no, "prereg_sha256": ws.sha})
+                                  notes="REJECTED by the look-ahead gate before any backtest"
+                                        + (": the function raised on a truncated history (a crash, not a detected leak)"
+                                           if crashed else ""),
+                                  path=ws.registry,
+                                  extra=_line_extra(ws, trial, "primary", gate=_gate_record(body, ("gate1",))))
         body["registry_primary"] = rec["id"]
     # every DEV run of the trial is in the registry: a result reached after several attempts says so
     body["dev_attempts"] = sum(1 for r in _registry.load_trials(ws.registry)
@@ -1928,12 +2189,15 @@ def evaluate_dev(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
 
 # --------------------------------------------------------------------------- VAL
 
-def _windowed_runs(ws, trial, fn, split: str, purpose: str | None = None):
-    """Signals on the warm-up span, backtests on the judged window of ``split`` (all presets)."""
+def _windowed_runs(ws, trial, fn, split: str, purpose: str | None = None, dev: Mapping | None = None):
+    """Signals on the warm-up span, backtests on the judged window of ``split`` (all presets).
+    With ``dev`` the engine configuration must equal the one DEV stored, before any backtest."""
     ctx = ResearchContext(split, trial["timeframe"], trial, provider=ws.provider, purpose=purpose, _grant=_GRANT)
     df = ctx.klines()
     strategy = _bound(ws, trial, fn, ctx)
     cfg = _cfg_for(ws, trial, strategy, df)
+    if dev is not None:
+        _engine_unchanged(trial, dev, cfg, f"stage {split!r}")
     sig_full = strategy(df)
     a, b = _window(df, ctx.eval_start, ctx.eval_end)
     bars, sig = df.iloc[a:b], _slice_signals(sig_full, a, b)
@@ -1941,22 +2205,25 @@ def _windowed_runs(ws, trial, fn, split: str, purpose: str | None = None):
     return ctx, cfg, bars, sig, results
 
 
-def _single_shot(ws: _Workspace, trial_id: str, stage: str) -> dict | None:
-    done = _read(ws, trial_id, stage)
-    if done is not None:
-        return {**done, "stored": True}
-    marker = ws.file(trial_id, stage, "started")
-    if marker.exists():
-        raise StageError(f"trial {trial_id}: a previous {stage.upper()} attempt started ({marker.read_text().strip()}) "
-                         "and left no result. This stage is single-shot: report it, do not retry silently.")
-    return None
+def _log_single_shot(ws: _Workspace, trial: Mapping, split: str, results: Mapping, gate: dict, note: str) -> str:
+    """Registry lines of a single-shot stage: the primary line (with the gate record), then the
+    four other cost presets. Returns the id of the primary line."""
+    log = _logger(ws, trial, split)
+    rid = log("primary", results["exness_base"], None, note, extra={"gate": gate})
+    for p in COST_PRESETS:
+        if p != "exness_base":
+            log("stress", results[p], None, f"cost preset {p} of the same trial")
+    return rid
 
 
 def evaluate_val(trial_id: str, round_no: int = 1, *, prereg_path=None, data_provider=None, results_dir=None,
                  registry_path=None) -> dict:
-    """Gate 2, single shot. Refuses unless the DEV result says gate 1 passed, ``val_status`` is
-    "independent", and the strategy's code + params fingerprint equals the one stored by DEV.
-    A second call returns the stored result with ``"stored": True`` and computes nothing.
+    """Gate 2, single shot. Refuses unless the checked DEV result says gate 1 passed,
+    ``val_status`` is "independent", the code + params fingerprint equals the one stored by
+    DEV, the rule still reproduces its DEV run (``_replay_check``) and its engine configuration
+    on VAL is the one of DEV. A second call returns the stored result with ``"stored": True``
+    and computes nothing; when the result file is gone but the registry (or a ``.started``
+    marker) shows an earlier VAL evaluation, the call is refused.
 
     Criteria: net PF >= 1.10 and positive expectancy on VAL (exness_base), positive net in
     stress2x, and no single calendar year above 60 % of the positive yearly net R of DEV + VAL
@@ -1977,14 +2244,9 @@ def evaluate_val(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
     fn = _callable(ws, trial)
     fp = trial_fingerprint(trial, fn, ws.sha)
     dev = _require(ws, trial, "dev", "gate1", fp)
-    _witness(ws, dev)
+    _replay_check(ws, trial, fn, dev)
     _write_text(ws.file(trial_id, "val", "started"), _now())
-    _, cfg, bars, _, results = _windowed_runs(ws, trial, fn, "val")
-    log = _logger(ws, trial, "val")
-    rid = log("primary", results["exness_base"], None, "single-shot VAL evaluation")
-    for p in COST_PRESETS:
-        if p != "exness_base":
-            log("stress", results[p], None, f"cost preset {p} of the same trial")
+    _, cfg, bars, _, results = _windowed_runs(ws, trial, fn, "val", dev=dev)
     runs = {k: _run_summary(v) for k, v in results.items()}
     base = runs["exness_base"]
     share = _year_share_r(dev["runs"]["exness_base"]["per_year"], base["per_year"])
@@ -1997,6 +2259,8 @@ def evaluate_val(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
         _criterion("year_share_r_pct", share, g["max_year_share_pct"], "<=",
                    note="best calendar year / positive yearly net R, DEV + VAL together"),
     ])
+    rid = _log_single_shot(ws, trial, "val", results, _gate_record({"gate2": verdict}, ("gate2",)),
+                           "single-shot VAL evaluation")
     body = {"runs": runs, "gate2": verdict, "registry_primary": rid, "engine": cfg.to_dict(),
             "year_share_r_pct": share, "year_share_r_pct_val_only": _year_share_r(base["per_year"]),
             "data": {"n_bars": int(len(bars)), "start": bars.index[0], "end": bars.index[-1]}}
@@ -2022,13 +2286,14 @@ def walk_forward(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
     always reported; it is BINDING here only for a spent trial (which has no VAL stage) and only
     when the pre-registration sets rules.spent_year_share_binding = true (default false: the
     protocol text ties that check to VAL).
-    The rule is NOT re-fitted: a rule with fitted parts needs its own harness. Deterministic:
-    a second call returns the stored result.
+    The rule is NOT re-fitted: a rule with fitted parts needs its own harness. The earlier
+    results are checked like in every stage, the rule must still reproduce its DEV run and use
+    the DEV engine configuration. Deterministic: a second call returns the stored result.
     """
     ws = _workspace(round_no, prereg_path, data_provider, results_dir, registry_path)
     trial = _trial(ws, trial_id)
     _strategy_trial(trial)
-    done = _read(ws, trial_id, "wf")
+    done = _checked(ws, trial_id, "wf")
     if done is not None:
         return {**done, "stored": True}
     fn = _callable(ws, trial)
@@ -2037,11 +2302,13 @@ def walk_forward(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
     independent = trial["val_status"] == "independent"
     if independent:
         _require(ws, trial, "val", "gate2", fp)
+    _replay_check(ws, trial, fn, dev)
     split = "dev+val" if independent else "dev"
     ctx = ResearchContext(split, trial["timeframe"], trial, provider=ws.provider, _grant=None if split == "dev" else _GRANT)
     df = ctx.klines()
     strategy = _bound(ws, trial, fn, ctx)
     cfg = _cfg_for(ws, trial, strategy, df)
+    _engine_unchanged(trial, dev, cfg, "the walk-forward")
     sig_full = strategy(df)
     a0, b0 = _window(df, ctx.eval_start, None)
     bar = pd.Timedelta(minutes=ctx.bar_minutes)
@@ -2074,10 +2341,10 @@ def walk_forward(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
     rec = _registry.log_trial(trial_id, {**trial["params"], "tf": trial["timeframe"]}, f"wf:{split}", "exness_base",
                               {"n_windows": len(net), "positive_share": share, "total_net_r": float(sum(net)) if net else None},
                               notes="walk-forward of the frozen rule (no re-fit)", path=ws.registry,
-                              extra={"kind": "wf", "round": ws.round_no, "prereg_sha256": ws.sha})
+                              extra=_line_extra(ws, trial, "wf", gate=_gate_record({"gate3": verdict}, ("gate3",))))
     body = {"gate3": verdict, "split": split, "windows": windows, "registry_id": rec["id"],
             "purge_bars": horizon + 1, "embargo_bars": horizon, "train_days": int(ws.rules["wf_train_days"]),
-            "test_days": int(ws.rules["wf_test_days"])}
+            "test_days": int(ws.rules["wf_test_days"]), "engine": cfg.to_dict()}
     return _store(ws, trial, "wf", body, fp, _md_simple(trial, f"Walk-Forward على {split}", verdict))
 
 
@@ -2085,13 +2352,13 @@ def walk_forward(trial_id: str, round_no: int = 1, *, prereg_path=None, data_pro
 
 def _known_pvalues(ws: _Workspace, trial: Mapping) -> list[float]:
     """Raw DEV p-values of the OTHER confirmatory trials of this file that share the trial's
-    denominator and already have a DEV result (Holm treats the missing ones as larger)."""
+    denominator and already have a sound DEV result (Holm treats the missing ones as larger)."""
     out = []
     for t in ws.doc["trials"]:
         if t["id"] == trial["id"] or t["tier"] != "confirmatory" or t.get("denominator") != trial.get("denominator"):
             continue
         try:
-            d = _read(ws, t["id"], "dev")
+            d = _checked(ws, t["id"], "dev")
         except StageError:
             d = None
         p = ((d or {}).get("null") or {}).get("p_value")
@@ -2118,13 +2385,16 @@ def robustness(trial_id: str, round_no: int = 1, *, prereg_path=None, data_provi
     """Gates 4 and 5, after walk-forward passed.
 
     Gate 4 (statistical robustness): the raw p-value is the DEV random-entry p-value stored by
-    ``evaluate_dev``. It passes when the Holm-adjusted p is below 0.05, the family being the
-    cumulative confirmatory count, or that count plus the forensic grid (486) for a
-    "forensics_486" trial; OR when the Deflated Sharpe of the DEV daily returns exceeds 0.95
-    with trials = confirmatory + plateau. A net-long strategy must ALSO have beaten the
-    matched-exposure buy and hold on DEV. Exploratory trials are computed and reported but can
-    never pass gate 4 (only confirmatory trials lead to adoption). The registry-wide line count
-    and the adjustment it would give are always printed next to the result.
+    ``evaluate_dev`` (the larger of the net-R and the cost-matched p). It passes when the
+    Holm-adjusted p is below 0.05, the family being the cumulative confirmatory count; OR when
+    the Deflated Sharpe of the DEV daily returns exceeds 0.95 with trials = confirmatory +
+    plateau. For a "forensics_486" trial the Holm family is that count plus the forensic grid,
+    the Deflated Sharpe counts the grid as well and is REPORTED ONLY: Holm over the grid is the
+    single route (the strict exception of amendment 1, item 2 would otherwise be optional).
+    A net-long strategy must ALSO have beaten the matched-exposure buy and hold on DEV.
+    Exploratory trials are computed and reported but can never pass gate 4 (only confirmatory
+    trials lead to adoption). The registry-wide line count and the adjustment it would give are
+    always printed next to the result.
 
     Gate 5 (market regimes): trades of DEV (plus VAL for independent trials) grouped by the
     ``features.basic_regime`` label of the last closed DAILY bar before the signal (volatility
@@ -2136,7 +2406,7 @@ def robustness(trial_id: str, round_no: int = 1, *, prereg_path=None, data_provi
     ws = _workspace(round_no, prereg_path, data_provider, results_dir, registry_path)
     trial = _trial(ws, trial_id)
     _strategy_trial(trial)
-    done = _read(ws, trial_id, "robust")
+    done = _checked(ws, trial_id, "robust")
     if done is not None:
         return {**done, "stored": True}
     fn = _callable(ws, trial)
@@ -2146,6 +2416,7 @@ def robustness(trial_id: str, round_no: int = 1, *, prereg_path=None, data_provi
     if independent:
         _require(ws, trial, "val", "gate2", fp)
     _require(ws, trial, "wf", "gate3", fp)
+    _replay_check(ws, trial, fn, dev)
     fam = _family(ws, trial)
     alpha = GATES[4]["alpha"]
 
@@ -2162,16 +2433,21 @@ def robustness(trial_id: str, round_no: int = 1, *, prereg_path=None, data_provi
         dsr = _stats.deflated_sharpe_ratio(n_trials=fam["dsr_trials"], sr=sd["sr"], n=sd["n"], skew=sd["skew"], kurt=sd["kurt"])
     bh = dev.get("buy_hold") or {}
     confirmatory = trial["tier"] == "confirmatory"
-    stat_ok = (holm < alpha) or bool(dsr and dsr["dsr"] is not None and dsr["dsr"] > GATES[4]["dsr_min"])
+    dsr_open = fam["dsr_route"] == "open"
+    holm_ok = bool(holm < alpha)
+    dsr_ok = bool(dsr and dsr["dsr"] is not None and dsr["dsr"] > GATES[4]["dsr_min"])
+    stat_ok = holm_ok or (dsr_open and dsr_ok)
     g4 = _verdict(4, [
         _criterion("confirmatory_tier", confirmatory, True, "is", note="only confirmatory trials can lead to adoption"),
         _criterion("holm_or_dsr", bool(stat_ok), True, "is",
                    note=f"Holm-adjusted p {holm:.6g} over {fam['holm']} tests ({fam['basis']}); "
-                        f"DSR {('%.4f' % dsr['dsr']) if dsr else 'n/a'} over {fam['dsr_trials']} trials"),
+                        f"DSR {('%.4f' % dsr['dsr']) if dsr else 'n/a'} over {fam['dsr_trials']} trials"
+                        + ("" if dsr_open else " (reported only: for a forensics_486 trial Holm over the grid is the single route)")),
         _criterion("beats_matched_buy_hold", bh.get("outperforms"), True, "is", applies=bool(bh.get("applies")),
                    note="binding because the average exposure is net long"),
-    ], holm_adjusted_p=holm, raw_p=p_raw, raw_p_at_floor=bool(nl.get("at_floor")), family=fam,
-        other_p_values_used=len(known), deflated_sharpe=dsr, registry_lines_total=n_reg,
+    ], holm_adjusted_p=holm, raw_p=p_raw, raw_p_at_floor=bool(nl.get("at_floor")), raw_p_net_r=nl.get("p_value_net_r"),
+        raw_p_cost_matched=nl.get("p_value_cost_matched"), family=fam, other_p_values_used=len(known),
+        deflated_sharpe=dsr, deflated_sharpe_route=fam["dsr_route"], registry_lines_total=n_reg,
         bonferroni_p_registry_wide=None if p_raw is None else min(1.0, p_raw * max(n_reg, 1)),
         null_model=nl.get("model"), mc_runs=nl.get("n_runs"))
 
@@ -2182,6 +2458,7 @@ def robustness(trial_id: str, round_no: int = 1, *, prereg_path=None, data_provi
     df = ctx.klines()
     strategy = _bound(ws, trial, fn, ctx)
     cfg = _cfg_for(ws, trial, strategy, df)
+    _engine_unchanged(trial, dev, cfg, "the regime analysis")
     a, b = _window(df, ctx.eval_start, None)
     res = _engine.run_backtest(df.iloc[a:b], _slice_signals(strategy(df), a, b), cfg)
     daily = ctx.klines("1D")
@@ -2210,11 +2487,15 @@ def robustness(trial_id: str, round_no: int = 1, *, prereg_path=None, data_provi
                   definition=f"bucket with >= {g5c['min_trades']} trades and profit factor of net R < {g5c['pf_floor']}")
     rec = _registry.log_trial(trial_id, {**trial["params"], "tf": trial["timeframe"]}, f"regime:{split}", "exness_base",
                               {"n_trades": int(len(trades)), "catastrophic": bad}, notes="gate 4/5 robustness analysis",
-                              path=ws.registry, extra={"kind": "robust", "round": ws.round_no, "prereg_sha256": ws.sha})
+                              path=ws.registry,
+                              extra=_line_extra(ws, trial, "robust",
+                                                gate=_gate_record({"gate4": g4, "gate5": g5}, ("gate4", "gate5"))))
     body = {"gate4": g4, "gate5": g5, "registry_id": rec["id"]}
+    extra_md = [] if dsr_open else ["هذه فرضية وُلدت من شبكة التشخيص. طريقها الوحيد في البوابة 4 هو p بعد تصحيح Holm على الشبكة كلها. "
+                                    "قيمة Deflated Sharpe معروضة للمعلومة فقط.", ""]
     md = "\n".join(_md_head(trial, "المتانة الإحصائية وظروف السوق", g4) + [_md_verdict(g4), "",
-                   f"عدد سطور سجل التجارب الكلي: {n_reg}. عائلة Holm: {fam['holm']} ({fam['basis']}).", "",
-                   f"**البوابة 5: {'ناجحة' if g5['passed'] else 'راسبة'}**", "", _md_verdict(g5), ""])
+                   f"عدد سطور سجل التجارب الكلي: {n_reg}. عائلة Holm: {fam['holm']} ({fam['basis']}).", ""] + extra_md +
+                   [f"**البوابة 5: {'ناجحة' if g5['passed'] else 'راسبة'}**", "", _md_verdict(g5), ""])
     return _store(ws, trial, "robust", body, fp, md)
 
 
@@ -2226,10 +2507,13 @@ def evaluate_holdout(trial_id: str, purpose: str, round_no: int = 1, *, prereg_p
 
     Refuses unless the trial is ``holdout_eligible`` and confirmatory, gates 1-5 passed with the
     same code + params fingerprint (gate 2 is not required for a "spent" trial: its VAL does
-    not exist as evidence), and ``purpose`` is a non-empty text. The bars are loaded through
+    not exist as evidence), every earlier result agrees with its registry line, the rule still
+    reproduces its DEV run, and ``purpose`` is a non-empty text. The bars are loaded through
     the provider with ``split="holdout", purpose=...`` (``data.load_klines`` logs it in
-    research/holdout_access.log). A second call returns the stored result. There is deliberately
-    no CLI command for this stage.
+    research/holdout_access.log). A second call returns the stored result. When the result file
+    is gone but the registry, a ``.started`` marker or the access log shows an earlier gate-6
+    evaluation of the trial, the call is refused: the HOLDOUT is looked at once. There is
+    deliberately no CLI command for this stage.
     Gate: net PF >= 1.0 and positive net profit under exness_base.
     """
     ws = _workspace(round_no, prereg_path, data_provider, results_dir, registry_path)
@@ -2245,24 +2529,22 @@ def evaluate_holdout(trial_id: str, purpose: str, round_no: int = 1, *, prereg_p
     fn = _callable(ws, trial)
     fp = trial_fingerprint(trial, fn, ws.sha)
     dev = _require(ws, trial, "dev", "gate1", fp)
-    _witness(ws, dev)
     if trial["val_status"] == "independent":
         _require(ws, trial, "val", "gate2", fp)
     _require(ws, trial, "wf", "gate3", fp)
     rob = _require(ws, trial, "robust", "gate4", fp)
     if not (rob.get("gate5") or {}).get("passed"):
         raise StageError(f"trial {trial_id}: gate 5 did not pass; the HOLDOUT stays sealed")
+    _replay_check(ws, trial, fn, dev)
     _write_text(ws.file(trial_id, "holdout", "started"), _now())
-    _, cfg, bars, _, results = _windowed_runs(ws, trial, fn, "holdout", purpose=f"gate 6, trial {trial_id}: {purpose}")
-    log = _logger(ws, trial, "holdout")
-    rid = log("primary", results["exness_base"], None, f"single-shot HOLDOUT evaluation: {purpose}")
-    for p in COST_PRESETS:
-        if p != "exness_base":
-            log("stress", results[p], None, f"cost preset {p} of the same trial")
+    _, cfg, bars, _, results = _windowed_runs(ws, trial, fn, "holdout", purpose=f"{_holdout_tag(ws, trial_id)} {purpose}",
+                                              dev=dev)
     runs = {k: _run_summary(v) for k, v in results.items()}
     base = runs["exness_base"]
     verdict = _verdict(6, [_criterion("profit_factor", base.get("profit_factor"), GATES[6]["pf_min"], ">="),
                            _criterion("net_profit", base.get("net_profit"), 0.0, ">")])
+    rid = _log_single_shot(ws, trial, "holdout", results, _gate_record({"gate6": verdict}, ("gate6",)),
+                           f"single-shot HOLDOUT evaluation: {purpose}")
     body = {"runs": runs, "gate6": verdict, "registry_primary": rid, "purpose": purpose, "engine": cfg.to_dict(),
             "data": {"n_bars": int(len(bars)), "start": bars.index[0], "end": bars.index[-1]}}
     doc = _store(ws, trial, "holdout", body, fp, _md_simple(trial, "تقييم HOLDOUT (مرة واحدة)", verdict))
@@ -2502,12 +2784,20 @@ def _events_causal(fn: Callable, ctx: ResearchContext, trial: Mapping, ev: pd.Da
     future to CREATE the event) and at random instants (this catches one that needs it to
     SUPPRESS an event). For a "diagnostic" trial only the real events are compared (the placebo
     draw may depend on the sample); for a "stratified" trial every row and its stratum flag.
-    A sampled check: a pass is strong evidence, not proof.
+    The cuts lie in the judged part of the sample: after the first fifth of the bars and not
+    before the context's ``eval_start`` (the trial's ``effective_dev_start``; earlier events are
+    not judged). A function that RAISES on a truncated context is not verified: ``passed`` is
+    False and ``crashed`` True, so that a crash is never reported as a detected leak (nor as a
+    pass). A sampled check: a pass is strong evidence, not proof.
     """
     idx = ctx.klines().index
     bar = pd.Timedelta(minutes=ctx.bar_minutes)
     rng = np.random.default_rng(seed)
-    first = idx[len(idx) // 5]                                    # leave the function some history
+    lo = len(idx) // 5                                            # leave the function some history
+    if getattr(ctx, "eval_start", None) is not None:
+        lo = max(lo, int(idx.searchsorted(ctx.eval_start, side="left")))
+    lo = max(min(lo, len(idx) - 2), 0)
+    first = idx[lo]
     every_row = trial["kind"] == "stratified"
     # a stratified trial is cut after rows of BOTH strata: a flag that needs the next bar is NaN at
     # the cut and silently falls into one stratum, so cuts after that stratum alone would not see it
@@ -2515,21 +2805,25 @@ def _events_causal(fn: Callable, ctx: ResearchContext, trial: Mapping, ev: pd.Da
     real_t = real_t[(real_t >= first) & (real_t < idx[-1])].unique()
     if len(real_t) > n_event_cuts:
         real_t = real_t[np.sort(rng.choice(len(real_t), size=n_event_cuts, replace=False))]
-    random_t = idx[np.sort(rng.integers(len(idx) // 5, len(idx) - 1, size=n_random_cuts))] if n_random_cuts else idx[:0]
-    out = {"passed": True, "event_cuts": int(len(real_t)), "random_cuts": int(len(random_t)), "first_difference": None}
+    random_t = idx[np.sort(rng.integers(lo, len(idx) - 1, size=n_random_cuts))] if n_random_cuts else idx[:0]
+    out = {"passed": True, "crashed": False, "event_cuts": int(len(real_t)), "random_cuts": int(len(random_t)),
+           "first_cut": first, "first_difference": None}
     for layer, times in (("event", real_t), ("random", random_t)):
         for t in times:
             cut = t + bar                                       # the bar opened at t has just closed
             try:
                 part, _, _ = _events_of(fn(ctx.truncated(cut), **trial["params"]), trial["id"])
-                same = _event_keys(part, t, every_row) == _event_keys(ev, t, every_row)
-                why = "the events known at the cut differ from the full run"
             except HarnessError:
                 raise
             except Exception as exc:                              # noqa: BLE001 - reported, not hidden
-                same, why = False, f"the function failed on the truncated context: {type(exc).__name__}: {exc}"
-            if not same:
-                out.update(passed=False, first_difference={"cut": cut, "layer": layer, "reason": why})
+                out.update(passed=False, crashed=True, first_difference={
+                    "cut": cut, "layer": layer, "crashed": True,
+                    "reason": "the function RAISED on the truncated context (a crash, not a detected leak; it must return NaN / "
+                              f"no event while its inputs do not exist yet): {type(exc).__name__}: {exc}"})
+                return out
+            if _event_keys(part, t, every_row) != _event_keys(ev, t, every_row):
+                out.update(passed=False, first_difference={"cut": cut, "layer": layer, "crashed": False,
+                                                           "reason": "the events known at the cut differ from the full run"})
                 return out
     return out
 
@@ -2550,24 +2844,27 @@ def evaluate_diagnostic(trial_id: str, round_no: int = 1, *, prereg_path=None, d
     Events whose forward window is incomplete MUST stay in the frame with NaN outcomes (as
     ``event_study`` returns them): the harness re-runs the function on truncated contexts
     (``diag_event_cuts`` cuts right after sampled real events + ``diag_random_cuts`` random
-    ones) and requires every event whose decision bar had closed by the cut to be reported
-    identically (same bar, same side; for "stratified" also the same stratum, and the cuts are
-    placed after rows of both strata). A stratified function should build its rows with
-    ``parent_trade_events`` (rows indexed by the parent's SIGNAL bar, open and pending trades
-    included) and compute the stratum from what was known at that bar's close. An event
-    definition that looks ahead, or a threshold fitted on the whole sample inside the function,
-    is rejected: pre-register fitted numbers as params. Then, per outcome: real-minus-placebo
-    difference, stationary-bootstrap 95 % CI, permutation p with max(40,000, 20 x family / 0.05)
-    shuffles, on the events from ``effective_dev_start`` on. Verdict on the primary outcome:
-    "differs from placebo" only if the CI excludes zero AND the two-sided p multiplied by the
-    trial's family size (Bonferroni, the first Holm step) is below 0.05. One registry line (kind "primary"). Writes
-    ``<trial>.diag.json`` / ``.md``; a second call returns the stored result.
+    ones, all from ``effective_dev_start`` on) and requires every event whose decision bar had
+    closed by the cut to be reported identically (same bar, same side; for "stratified" also
+    the same stratum, and the cuts are placed after rows of both strata). A stratified function
+    should build its rows with ``parent_trade_events`` (rows indexed by the parent's SIGNAL bar,
+    open and pending trades included) and compute the stratum from what was known at that bar's
+    close. An event definition that looks ahead, or a threshold fitted on the whole sample
+    inside the function, is rejected: pre-register fitted numbers as params. A function that
+    raises on a truncated context is rejected as "not verified" (``causality.crashed``), which
+    is reported as a crash, not as a leak. Then, per outcome: real-minus-placebo difference,
+    stationary-bootstrap 95 % CI, permutation p with max(40,000, 20 x family / 0.05) shuffles,
+    on the events from ``effective_dev_start`` on. Verdict on the primary outcome: "differs from
+    placebo" only if the CI excludes zero AND the two-sided p multiplied by the trial's family
+    size (Bonferroni, the first Holm step) is below 0.05. One registry line (kind "primary",
+    with the verdict). Writes ``<trial>.diag.json`` / ``.md``; a second call returns the stored
+    result.
     """
     ws = _workspace(round_no, prereg_path, data_provider, results_dir, registry_path)
     trial = _trial(ws, trial_id)
     if trial["kind"] not in ("diagnostic", "stratified"):
         raise StageError(f"trial {trial_id} is of kind {trial['kind']!r}: use evaluate_dev")
-    done = _read(ws, trial_id, "diag")
+    done = _checked(ws, trial_id, "diag")
     if done is not None:
         return {**done, "stored": True}
     fn = _callable(ws, trial)
@@ -2575,7 +2872,6 @@ def evaluate_diagnostic(trial_id: str, round_no: int = 1, *, prereg_path=None, d
     ctx = ResearchContext("dev", trial["timeframe"], trial, provider=ws.provider)
     t0 = time.perf_counter()
     ev, outcomes, primary = _events_of(fn(ctx, **trial["params"]), trial_id)
-    real = ev[~ev["is_placebo"].astype(bool)]
     causal = _events_causal(fn, ctx, trial, ev, n_event_cuts=int(ws.rules["diag_event_cuts"]),
                             n_random_cuts=int(ws.rules["diag_random_cuts"]), seed=int(ws.rules["seed"]))
     fam = _family(ws, trial)
@@ -2592,7 +2888,9 @@ def evaluate_diagnostic(trial_id: str, round_no: int = 1, *, prereg_path=None, d
     p2 = prim.get("p_two_sided")
     holm = min(1.0, p2 * fam["holm"]) if p2 is not None and p2 == p2 else math.nan
     verdict = _verdict("diagnostic", [
-        _criterion("events_causal", causal["passed"], True, "is"),
+        _criterion("events_causal", causal["passed"], True, "is",
+                   note="not verified: the function raised on a truncated context (a crash, not a detected leak)"
+                   if causal.get("crashed") else ""),
         _criterion("ci_excludes_zero", prim.get("ci_excludes_zero"), True, "is", applies=causal["passed"]),
         _criterion("holm_adjusted_p", holm, GATES[4]["alpha"], "<", applies=causal["passed"],
                    note=f"two-sided permutation p x {fam['holm']} ({fam['basis']})"),
@@ -2602,8 +2900,8 @@ def evaluate_diagnostic(trial_id: str, round_no: int = 1, *, prereg_path=None, d
                               {"n_real": prim.get("n_real"), "n_placebo": prim.get("n_placebo"), "diff": prim.get("diff"),
                                "ci_low": prim.get("ci_low"), "ci_high": prim.get("ci_high"), "p_two_sided": p2},
                               notes=f"{trial['kind']} trial, primary outcome {primary}", path=ws.registry,
-                              extra={"kind": "primary", "trial_kind": trial["kind"], "round": ws.round_no,
-                                     "tier": trial["tier"], "prereg_sha256": ws.sha})
+                              extra=_line_extra(ws, trial, "primary", trial_kind=trial["kind"],
+                                                gate=_gate_record({"verdict": verdict}, ("verdict",))))
     body = {"verdict": verdict, "tests": tests, "primary": primary, "outcomes": outcomes, "causality": causal,
             "family": fam, "n_events_real": int(len(real)), "n_events_placebo": int(len(ev) - len(real)),
             "registry_primary": rec["id"], "timings_s": {"total": time.perf_counter() - t0}}
@@ -2611,46 +2909,94 @@ def evaluate_diagnostic(trial_id: str, round_no: int = 1, *, prereg_path=None, d
              f"**الحكم: {'يختلف عن الضابط' if verdict['passed'] else 'لا فرق مثبت عن الضابط'}** (المخرج الأساسي: `{primary}`)", "",
              "> مقارنة عوائد إجمالية بين أحداث حقيقية وأحداث ضابطة. ليست اختبار ربحية.", "",
              "| المخرج | الحقيقي | الضابط | الفرق | فاصل الثقة 95% | p (جهتان) |", "|---|---|---|---|---|---|"]
-    for c, s in tests.items():
-        lines.append(f"| {c} | {_f(s['mean_real'], 5)} ({s['n_real']}) | {_f(s['mean_placebo'], 5)} ({s['n_placebo']}) | "
-                     f"{_f(s['diff'], 5)} | {_f(s['ci_low'], 5)} .. {_f(s['ci_high'], 5)} | {_f(s['p_two_sided'], 4)} |")
-    if not causal["passed"]:
+    for c, st in tests.items():
+        lines.append(f"| {c} | {_f(st['mean_real'], 5)} ({st['n_real']}) | {_f(st['mean_placebo'], 5)} ({st['n_placebo']}) | "
+                     f"{_f(st['diff'], 5)} | {_f(st['ci_low'], 5)} .. {_f(st['ci_high'], 5)} | {_f(st['p_two_sided'], 4)} |")
+    if causal.get("crashed"):
+        lines += ["", "تعذّر التحقق: الدالة تعطّلت حين قُطعت البيانات. هذا عطل في الكود وليس دليلًا على النظر إلى المستقبل. "
+                      "لا يُقبل التحليل قبل إصلاحه."]
+    elif not causal["passed"]:
         lines += ["", "رُفض التحليل: تعريف الحدث يتغير حين يُقطع المستقبل (تسرب)."]
     return _store(ws, trial, "diag", body, fp, "\n".join(lines))
 
 
 # =========================================================================== summary
 
-def stage_reached(trial_id: str, results_dir) -> dict:
-    """Which result files exist for a trial and what they say (no lock check: read-only)."""
-    out = {"stage": "none"}
+def _file_problems(path: Path, trial_id: str, stage: str, prereg_sha: str | None, registry_path) -> tuple[dict | None, list[str]]:
+    """(document, problems) of one result file, by the checks of the stage functions: readable,
+    sealed, of this trial and stage, (given the hash) computed under this pre-registration,
+    verdict derived again from the stored numbers, (given the registry) agreeing with its line."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, [f"unreadable: {exc}"]
+    if not isinstance(doc, dict):
+        return None, ["not a JSON object"]
+    bad = []
+    if not _sealed_ok(doc):
+        bad.append("does not match its content hash (edited)")
+    if doc.get("trial_id") != trial_id or doc.get("stage") != stage:
+        bad.append("holds the result of another trial or stage")
+    if prereg_sha is not None and doc.get("prereg_sha256") != prereg_sha:
+        bad.append("was computed under another pre-registration hash")
+    if not bad:
+        bad += _verdict_problems(doc)
+        if registry_path is not None:
+            bad += _witness_problems(registry_path, doc)
+    return doc, bad
+
+
+def stage_reached(trial_id: str, results_dir, prereg_sha256: str | None = None, registry_path=None) -> dict:
+    """Which result files exist for a trial and what they say (no lock check: read-only).
+
+    ``{"stage": last stage with a file, "<stage>": document, ...}``. Every file goes through the
+    checks of the stage functions (content hash, trial id and stage, verdict derived again; the
+    pre-registration hash and the registry line when ``prereg_sha256`` / ``registry_path`` are
+    given). A file that fails is NOT returned as a result: its entry is
+    ``{"broken": True, "problems": [...]}`` and the stage is listed in ``out["broken"]``.
+    """
+    out: dict = {"stage": "none"}
     for stage in _STAGES + ("diag",):
-        p = Path(results_dir) / f"{trial_id}.{stage}.json"
-        if p.exists():
-            doc = json.loads(p.read_text(encoding="utf-8"))
+        path = Path(results_dir) / f"{trial_id}.{stage}.json"
+        if not path.exists():
+            continue
+        doc, bad = _file_problems(path, trial_id, stage, prereg_sha256, registry_path)
+        out["stage"] = stage
+        if bad:
+            out[stage] = {"broken": True, "problems": bad}
+            out.setdefault("broken", []).append(stage)
+        else:
             out[stage] = doc
-            out["stage"] = stage
     return out
 
 
-def summary_table(round_no: int = 1, *, prereg_path=None, results_dir=None) -> pd.DataFrame:
+def summary_table(round_no: int = 1, *, prereg_path=None, results_dir=None, registry_path=None) -> pd.DataFrame:
     """One row per pre-registered trial: stage reached and the verdict of every gate.
 
     Columns: id, family, tier, kind, timeframe, stage, g1..g6 (True / False / None = not
-    evaluated), small_sample, n_trades_dev, pf_dev, p_raw_dev (None when it sits at the Monte
-    Carlo floor: then p_at_floor is True), holm_p, diagnostic (True / False / None).
-    Read-only; needs the pre-registration file but not its lock.
+    evaluated OR the result file is broken), small_sample, n_trades_dev, pf_dev, p_raw_dev
+    (None when it sits at the Monte Carlo floor: then p_at_floor is True), holm_p, diagnostic
+    (True / False / None), broken (None, or the stages whose result file failed the checks of
+    ``stage_reached``: such a file contributes no verdict and no number to the table).
+    Read-only; needs the pre-registration file but not its lock. The real round is checked
+    against research/trials.jsonl; with a path override pass ``registry_path`` for that check.
     """
     doc = load_prereg(round_no, prereg_path)
+    sha = prereg_sha256(round_no, prereg_path)
     results = Path(results_dir) if results_dir is not None else ROOT / "research" / f"round{int(round_no)}" / "results"
+    registry = registry_path if registry_path is not None else (_canonical_registry() if prereg_path is None else None)
     rows = []
     for t in doc["trials"]:
-        st = stage_reached(t["id"], results)
+        st = stage_reached(t["id"], results, sha, registry)
+
+        def sound(stage):
+            d = st.get(stage)
+            return None if d is None or d.get("broken") else d
 
         def gate(stage, key):
-            d = st.get(stage)
+            d = sound(stage)
             return None if d is None or key not in d else bool(d[key].get("passed"))
-        dev = st.get("dev") or {}
+        dev = sound("dev") or {}
         base = (dev.get("runs") or {}).get("exness_base") or {}
         rows.append({
             "id": t["id"], "family": t["family"], "tier": t["tier"], "kind": t["kind"], "timeframe": t["timeframe"],
@@ -2660,25 +3006,32 @@ def summary_table(round_no: int = 1, *, prereg_path=None, results_dir=None) -> p
             "n_trades_dev": base.get("n_trades"), "pf_dev": base.get("profit_factor"),
             "p_raw_dev": (dev.get("null") or {}).get("p_value_published"),
             "p_at_floor": (dev.get("null") or {}).get("at_floor"),
-            "holm_p": ((st.get("robust") or {}).get("gate4") or {}).get("holm_adjusted_p"),
+            "holm_p": ((sound("robust") or {}).get("gate4") or {}).get("holm_adjusted_p"),
             "diagnostic": gate("diag", "verdict"),
+            "broken": ", ".join(st["broken"]) if st.get("broken") else None,
         })
     return pd.DataFrame(rows)
 
 
-def summary_markdown(round_no: int = 1, *, prereg_path=None, results_dir=None) -> str:
-    """Arabic markdown of ``summary_table`` (no profit claims: verdicts only)."""
-    df = summary_table(round_no, prereg_path=prereg_path, results_dir=results_dir)
+def summary_markdown(round_no: int = 1, *, prereg_path=None, results_dir=None, registry_path=None) -> str:
+    """Arabic markdown of ``summary_table`` (no profit claims: verdicts only). A broken or
+    edited result file is shown as such, never as a verdict."""
+    df = summary_table(round_no, prereg_path=prereg_path, results_dir=results_dir, registry_path=registry_path)
     mark = {True: "ناجحة", False: "راسبة", None: "-"}
     lines = [f"# ملخص جولة البحث {round_no}", "", _DISCLAIMER, "",
              "| التجربة | العائلة | الفئة | الإطار | آخر مرحلة | ب1 | ب2 | ب3 | ب4 | ب5 | ب6 | صفقات DEV | PF في DEV | p خام | p بعد Holm |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    n_broken = 0
     for r in df.to_dict("records"):
         g = [mark[None if v is None or (isinstance(v, float) and math.isnan(v)) else bool(v)]
              for v in (r["g1"], r["g2"], r["g3"], r["g4"], r["g5"], r["g6"])]
         if r["kind"] != "strategy":
             g[0] = {True: "يختلف عن الضابط", False: "لا فرق", None: "-"}[None if r["diagnostic"] is None or r["diagnostic"] != r["diagnostic"] else bool(r["diagnostic"])]
         small = " (عينة صغيرة)" if r["small_sample"] is True else ""
+        broken = r["broken"] if isinstance(r["broken"], str) and r["broken"] else ""
+        if broken:
+            n_broken += 1
+            small += f" (ملف نتيجة تالف أو معدَّل: {broken})"
         n = r["n_trades_dev"]
         n = None if n is None or n != n else int(n)
         p_raw = "عند أرضية الدقة (لا تُنشر)" if r["p_at_floor"] is True else _f(r["p_raw_dev"], 5)
@@ -2686,6 +3039,8 @@ def summary_markdown(round_no: int = 1, *, prereg_path=None, results_dir=None) -
                      f" | {_f(n)} | {_f(r['pf_dev'], 3)} | {p_raw} | {_f(r['holm_p'], 6)} |")
     passed = int((df["g1"] == True).sum()) if len(df) else 0      # noqa: E712
     lines += ["", f"تجارب اجتازت البوابة 1: {passed} من {len(df)}. اجتياز بوابة ليس اعتمادًا: الاعتماد يتطلب البوابات السبع كلها.", ""]
+    if n_broken:
+        lines += [f"تنبيه: {n_broken} تجربة لها ملف نتيجة لا يطابق بصمته أو سطره في سجل التجارب. لا يُعرض لها حكم من ذلك الملف.", ""]
     return "\n".join(lines)
 
 
@@ -2701,15 +3056,17 @@ SELFCHECK_REFERENCE = {
 }
 
 
-def selfcheck(mode: int = 5, *, log: bool = False, registry_path=None, rules: Mapping | None = None) -> dict:
+def selfcheck(mode: int = 5, *, log: bool = True, registry_path=None, rules: Mapping | None = None) -> dict:
     """Run the DEV machinery on the Phase-2 Pine port (``btcpro.quant.pine_port``) on real 1h DEV
     bars and compare with the forensic numbers (``SELFCHECK_REFERENCE``, mode 5).
 
     This validates the HARNESS (same trade count, profit factor, cost ordering, null model). It
     is not a hypothesis test: the rule is a known failed Phase-2 strategy, it is not in any
     pre-registration, and no gate verdict printed here means anything for adoption.
-    ``log=True`` appends the backtests to the trial registry with ``kind="diagnostic"``
-    (amendment 1, item 2: diagnostic runs stay out of the confirmatory denominator).
+    The backtests are appended to the trial registry with ``kind="diagnostic"`` (amendment 1,
+    item 2: diagnostic runs stay out of the confirmatory denominator): by default to
+    research/trials.jsonl ($BTCPRO_TRIALS_PATH is not consulted), or to ``registry_path``.
+    ``log=False`` is the one explicit opt-out; the output then says ``"logged": False``.
     Returns the ``run_dev_machinery`` dict plus ``selfcheck`` = {config_equals_pine_port,
     measured, reference, differences}.
     """
@@ -2720,19 +3077,20 @@ def selfcheck(mode: int = 5, *, log: bool = False, registry_path=None, rules: Ma
     cfg = research_config("exness_base", engine={"time_stop_bars": params.max_bars})
     same_cfg = cfg.to_dict() == pp.engine_config("research", params).to_dict()
     name = f"harness_selfcheck_pine_mode{int(mode)}_1h"
+    registry = _canonical_registry() if registry_path is None else Path(registry_path)
 
-    def log_one(kind, result, extra_params, notes):
+    def log_one(kind, result, extra_params, notes, extra=None):
         rec = _registry.log_backtest(name, {"mode": int(mode), "tf": "1h", **(extra_params or {})}, "dev", result,
                                      notes="harness self-check on the Phase-2 port: validates the machinery, "
                                            "not a hypothesis test, not pre-registered. " + (notes or ""),
-                                     path=registry_path, extra={"kind": "diagnostic", "machinery_kind": kind,
-                                                                "harness": HARNESS_VERSION})
+                                     path=registry, extra={"kind": "diagnostic", "machinery_kind": kind,
+                                                           "harness": HARNESS_VERSION, **(extra or {})})
         return rec["id"]
 
     keep: dict = {}
     t0 = time.perf_counter()
-    out = run_dev_machinery(df, pp.strategy(params), cfg, timeframe="1h", family_size=1, rules=rules,
-                            logger=log_one if log else None, keep=keep)
+    out = run_dev_machinery(df, pp.strategy(params), cfg, timeframe="1h", logger=log_one if log else None,
+                            family_size=1, rules=rules, keep=keep)
     measured: dict = {}
     if out["lookahead"]["passed"]:
         tv = _engine.run_backtest(keep["bars"], keep["signals"], cfg.with_costs("tv_phase2"))
@@ -2748,13 +3106,16 @@ def selfcheck(mode: int = 5, *, log: bool = False, registry_path=None, rules: Ma
             "net_profit_stress2x": runs["stress2x"]["net_profit"],
             "max_drawdown_pct_exness_base": runs["exness_base"]["max_drawdown_pct"],
             "observed_mean_r": nl.get("observed_mean_r"), "null_mean_r": nl.get("null_mean_r_mean"),
-            "null_exceed_of_40000": nl.get("first_stage", {}).get("n_exceed"), "p_value": nl.get("first_stage", {}).get("p_value"),
+            # the forensic reference is the literal net-R null of harness 1.0
+            "null_exceed_of_40000": nl.get("first_stage", {}).get("n_exceed_net_r", nl.get("first_stage", {}).get("n_exceed")),
+            "p_value": nl.get("first_stage", {}).get("p_value_net_r", nl.get("first_stage", {}).get("p_value")),
+            "p_value_decision": nl.get("first_stage", {}).get("p_value"),
         }
     ref = SELFCHECK_REFERENCE if int(mode) == 5 else {}
     out["selfcheck"] = {"mode": int(mode), "config_equals_pine_port": bool(same_cfg), "measured": measured, "reference": ref,
                         "differences": {k: measured[k] - ref[k] for k in ref if measured.get(k) is not None},
                         "logged_as_diagnostic": bool(log), "seconds": time.perf_counter() - t0,
-                        "registry_lines_total": _registry.count_trials(registry_path)}
+                        "registry_lines_total": _registry.count_trials(registry)}
     return out
 
 
@@ -2767,8 +3128,10 @@ def _status(round_no: int) -> str:
     except PreregError as exc:
         return "\n".join(lines + [f"  NOT USABLE: {exc}"])
     n_conf, n_expl = _counts(doc)
+    sha = prereg_sha256(round_no)
+    registry = _canonical_registry()
     lines.append(f"  trials: {len(doc['trials'])} ({n_conf} confirmatory, {n_expl} exploratory); "
-                 f"analyses: {len(doc.get('analyses', []) or [])}; sha256 {prereg_sha256(round_no)}")
+                 f"analyses: {len(doc.get('analyses', []) or [])}; sha256 {sha}")
     try:
         lock = verify_lock(round_no)
         lines.append(f"  lock: OK, frozen {lock.get('frozen_utc')}")
@@ -2776,11 +3139,13 @@ def _status(round_no: int) -> str:
         lines.append(f"  lock: {exc}")
     fam = family_sizes(round_no)
     lines.append(f"  families: confirmatory {fam['confirmatory']}, +plateau {fam['plateau']}, forensics {fam['forensics']}; "
-                 f"registry lines {_registry.count_trials()}; MC runs needed {required_mc_runs(fam['confirmatory'])} / "
+                 f"registry lines {_registry.count_trials(registry)}; MC runs needed {required_mc_runs(fam['confirmatory'])} / "
                  f"{required_mc_runs(fam['forensics'])} (forensics_486 trials)")
     results = ROOT / "research" / f"round{round_no}" / "results"
     for t in doc["trials"]:
-        lines.append(f"  {t['id']:<40} {t['tier']:<12} {t['kind']:<10} {t['timeframe']:<4} stage={stage_reached(t['id'], results)['stage']}")
+        st = stage_reached(t["id"], results, sha, registry)
+        flag = f"  BROKEN RESULT FILE: {', '.join(st['broken'])}" if st.get("broken") else ""
+        lines.append(f"  {t['id']:<40} {t['tier']:<12} {t['kind']:<10} {t['timeframe']:<4} stage={st['stage']}{flag}")
     return "\n".join(lines)
 
 
@@ -2803,13 +3168,16 @@ def main(argv: list[str] | None = None) -> int:
     """python -m btcpro.quant.research {status|dev|val|wf|robust|diag|summary|selfcheck} [trial_id] [--round N]
 
     There is no "holdout" command on purpose: gate 6 is opened by the final judge from Python
-    with an explicit purpose (``evaluate_holdout``)."""
+    with an explicit purpose (``evaluate_holdout``). ``selfcheck`` appends its runs to the
+    registry as kind=diagnostic unless ``--no-log`` is given."""
     ap = argparse.ArgumentParser(prog="python -m btcpro.quant.research", description="Research-round evaluation harness")
     ap.add_argument("command", choices=["status", "dev", "val", "wf", "robust", "diag", "summary", "selfcheck"])
     ap.add_argument("trial_id", nargs="?")
     ap.add_argument("--round", type=int, default=1, dest="round_no")
     ap.add_argument("--write", action="store_true", help="summary: also write results/SUMMARY_AR.md")
-    ap.add_argument("--log", action="store_true", help="selfcheck: append the runs to the registry as kind=diagnostic")
+    ap.add_argument("--log", action="store_true", help="selfcheck: accepted for compatibility (logging is the default)")
+    ap.add_argument("--no-log", action="store_true", dest="no_log",
+                    help="selfcheck: do NOT append the runs to the registry (they are logged as kind=diagnostic by default)")
     args = ap.parse_args(argv)
     try:
         if args.command == "status":
@@ -2822,9 +3190,10 @@ def main(argv: list[str] | None = None) -> int:
                 _write_text(ROOT / "research" / f"round{args.round_no}" / "results" / "SUMMARY_AR.md", text)
             return 0
         if args.command == "selfcheck":
-            out = selfcheck(log=args.log)
+            out = selfcheck(log=not args.no_log)
             sc = out["selfcheck"]
             print("harness self-check on the Phase-2 port, mode 5, 1h DEV (machinery check, NOT a hypothesis test)")
+            print(f"  logged to the registry as kind=diagnostic: {sc['logged_as_diagnostic']}")
             print(f"  look-ahead gate: {out['lookahead']}")
             print(f"  engine config equals pine_port.engine_config('research'): {sc['config_equals_pine_port']}")
             for k, ref in sc["reference"].items():
