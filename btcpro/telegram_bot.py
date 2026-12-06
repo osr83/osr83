@@ -8,6 +8,11 @@
 - صاحب الحساب فقط: chat.id وfrom.id معًا، محادثة خاصة فقط؛ تُتجاهل المجموعات والقنوات والبوتات والرسائل المعدّلة.
 - Markdown آمن (تهريب، ثم نص عادي عند 400 "can't parse entities")، تقسيم ما فوق 4096، تعليق الصورة فوق 1024 يُرسل نصًا.
 - إعادة المحاولة عند 429 (retry_after) و5xx وأخطاء الشبكة، حد معدل بالدقيقة، حفظ offset على القرص، إسقاط الرسائل القديمة.
+
+إشعارات العميل نفسه (ثلاثة فقط، وكلها بلا أي سعر أو مستوى أو رقم سوق):
+1. "تجاهلت N رسالة قديمة…" و2. "طلبات كثيرة…" من poll()، و3. سطر "حُجبت N رسالة… بسبب حد المعدل" يُضاف في أول رسالة تالية.
+حين يضبط المراقب tagger (btcpro.monitor.Monitor يضبطه إلى tag) يمر الإشعاران 1 و2 وأجوبة serve_once به، فتحمل
+تنبيه "الأسعار ليست أسعار Exness" مثل بقية الرسائل. السطر 3 يركب رسالة تحمل التنبيه أصلًا.
 """
 from __future__ import annotations
 import hashlib, json, logging, mimetypes, os, re, threading, time
@@ -81,14 +86,46 @@ class TelegramError(RuntimeError):
         self.status, self.retry_after, self.description = status, retry_after, description
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
 def api_base(value: str | None = None) -> str:
     """عنوان Bot API. الافتراضي Telegram الرسمي؛ TELEGRAM_API_BASE للاختبار على خادم محلي.
-    يُرفض http لغير localhost كي لا يُرسل الرمز بلا تشفير."""
+    يُرفض http لغير localhost كي لا يُرسل الرمز بلا تشفير. المضيف الذي يُفحص هو نفسه الذي ستتصل به مكتبة HTTP:
+    تُرفض الشرطة المعكوسة وبيانات الدخول (@) والفراغات والاستعلام والجزء (#)، ويُقارن المضيف بما يراه urllib3
+    (urlparse يقرأ "http://HOST\\@127.0.0.1" كأنه 127.0.0.1 بينما requests تتصل بـHOST)."""
     base = (value or os.getenv("TELEGRAM_API_BASE") or API_BASE_DEFAULT).strip().rstrip("/")
-    u = urlparse(base)
-    if u.hostname and (u.scheme == "https" or (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"))):
+    bad = ValueError("TELEGRAM_API_BASE يجب أن يكون https (أو http على localhost للاختبار فقط)، "
+                     "بلا @ ولا شرطة معكوسة ولا فراغات ولا ? ولا #.")
+    if any(ch in "\\@?#" or ch.isspace() or ord(ch) < 0x21 or ord(ch) == 0x7F for ch in base):
+        raise bad
+    try:
+        u = urlparse(base); host = (u.hostname or "").lower(); _ = u.port
+        from urllib3.util import parse_url
+        real = parse_url(base)
+        real_host = (real.host or "").strip("[]").lower(); real_scheme = (real.scheme or "").lower()
+    except Exception:
+        raise bad from None
+    if not host or real_host != host or real_scheme != u.scheme or real.auth:
+        raise bad
+    if u.scheme == "https" or (u.scheme == "http" and host in LOCAL_HOSTS):
         return base
-    raise ValueError("TELEGRAM_API_BASE يجب أن يكون https (أو http على localhost للاختبار فقط).")
+    raise bad
+
+
+def api_base_notice(base: str | None = None) -> str:
+    """سطر تنبيه إن كان عنوان Bot API ليس خادم Telegram الرسمي (الرمز وكل الرسائل تذهب إليه). فارغ إن كان الرسمي.
+    يُعرض اسم المضيف فقط: لا رمز ولا مسار."""
+    try:
+        base = api_base(base)
+    except ValueError as e:
+        return f"تنبيه: {e}"
+    if base == API_BASE_DEFAULT:
+        return ""
+    host = urlparse(base).hostname or "?"
+    kind = "خادم محلي للاختبار" if host in LOCAL_HOSTS else "خادم غير Telegram الرسمي"
+    return (f"تنبيه: TELEGRAM_API_BASE مضبوط على {host} ({kind}). رمز البوت وكل الرسائل تُرسل إلى هذا الخادم لا إلى "
+            f"api.telegram.org. إن لم تضبطه أنت عن قصد فاحذفه من البيئة ومن ‎.env‎ ثم أبطل الرمز من BotFather.")
 
 
 # ------------------------------------------------------------------ أدوات النص
@@ -182,6 +219,7 @@ class Telegram:
         self._suppressed = 0; self._cmd_notice_at = -1e18; self._state: dict | None = None
         self.last_error: str | None = None
         self.sent_ok = 0; self.failed = 0; self.rate_limited = 0; self.ignored = 0; self.stale_dropped = 0
+        self.tagger = None                               # دالة اختيارية نص -> نص (تنبيه مصدر السعر) يضبطها المراقب
         if self.token:
             _known_tokens.add(self.token)
 
@@ -226,25 +264,28 @@ class Telegram:
             bucket.append(now)
             return True
 
+    def _http(self, verb: str, method: str, **kw):
+        """الرابط الحامل للرمز يُبنى هنا فقط ولا يُحفظ في متغير: فلا يبقى في متغيرات إطار ‎_request‎ التي قد يطبعها
+        مسجّل أعطال يعرض المتغيرات المحلية. allow_redirects=False: الرابط لا يُعاد إرساله إلى وجهة تحويل."""
+        sess = self._session()
+        return (sess.get if verb == "get" else sess.post)(f"{self.api_base}/bot{self.token}/{method}", allow_redirects=False, **kw)
+
     def _request(self, method: str, *, payload=None, files=None, params=None, verb: str = "post",
                  timeout=15, retries: int | None = None):
         """يعيد (result, response). يرفع TelegramError منقّى. يعيد المحاولة عند 429 و5xx وأخطاء الشبكة."""
         if not self.token:
             raise TelegramError("لا يوجد رمز بوت (وضع المحاكاة).")
-        url = f"{self.api_base}/bot{self.token}/{method}"
         attempts = (self.max_retries if retries is None else retries) + 1
         last = TelegramError(f"{method}: no attempt made")
         for attempt in range(attempts):
             err = None; resp = None; retryable = True; wait = min(2.0 ** attempt, 30.0)
             try:
-                sess = self._session()
-                # allow_redirects=False: الرابط يحمل الرمز فلا يُعاد إرساله إلى وجهة تحويل
                 if verb == "get":
-                    resp = sess.get(url, params=params, timeout=timeout, allow_redirects=False)
+                    resp = self._http("get", method, params=params, timeout=timeout)
                 elif files is not None:
-                    resp = sess.post(url, data=payload, files=files, timeout=timeout, allow_redirects=False)
+                    resp = self._http("post", method, data=payload, files=files, timeout=timeout)
                 else:
-                    resp = sess.post(url, json=payload, timeout=timeout, allow_redirects=False)
+                    resp = self._http("post", method, json=payload, timeout=timeout)
             except Exception as e:                       # نص requests يحمل الرابط بالرمز: لا يُعاد رفعه أبدًا
                 err = TelegramError(self._scrub(f"{method}: network error: {type(e).__name__}: {e}"))
             if err is None:
@@ -320,6 +361,15 @@ class Telegram:
         return max(int(offset or 0), saved)
 
     # ---------- الإرسال
+    def _tagged(self, text: str) -> str:
+        """يلحق تنبيه مصدر السعر إن ضُبط tagger. خلل في الدالة لا يمنع الإرسال."""
+        if callable(self.tagger):
+            try:
+                return str(self.tagger(text))
+            except Exception:
+                return text
+        return text
+
     def get_me(self) -> dict:
         return self._call("getMe", verb="get", timeout=15) or {}
 
@@ -463,12 +513,12 @@ class Telegram:
             self._save_offset(new_offset)
         if stale:
             self.stale_dropped += stale
-            self.send(f"ℹ️ تجاهلت {stale} رسالة قديمة (أقدم من {self.max_update_age_s / 60:g} دقيقة) وصلت أثناء توقف المساعد. "
-                      "أعد إرسال طلبك إن كان ما زال قائمًا.", parse_mode=None)
+            self.send(self._tagged(f"ℹ️ تجاهلت {stale} رسالة قديمة (أقدم من {self.max_update_age_s / 60:g} دقيقة) وصلت أثناء توقف المساعد. "
+                                   "أعد إرسال طلبك إن كان ما زال قائمًا."), parse_mode=None)
         if limited and self.clock() - self._cmd_notice_at >= 60:
             self._cmd_notice_at = self.clock()
-            self.send(f"⏳ طلبات كثيرة: الحد {self.max_commands_per_minute} طلبًا في الدقيقة. تجاهلت الزائد؛ أعد المحاولة بعد دقيقة.",
-                      parse_mode=None)
+            self.send(self._tagged(f"⏳ طلبات كثيرة: الحد {self.max_commands_per_minute} طلبًا في الدقيقة. "
+                                   "تجاهلت الزائد؛ أعد المحاولة بعد دقيقة."), parse_mode=None)
         return msgs, new_offset
 
     # ---------- حلقة المحادثة (للمشغّل)
@@ -483,7 +533,7 @@ class Telegram:
         """دورة واحدة: استلام ← إجابة ← إرسال. يعيد offset التالي."""
         msgs, offset = self.poll(offset, timeout=timeout)
         for m in msgs:
-            self.send(self.answer(m["text"], ctx))
+            self.send(self._tagged(self.answer(m["text"], ctx)))
         return offset
 
     def serve_forever(self, ctx, stop: threading.Event | None = None, timeout: int = 20) -> None:

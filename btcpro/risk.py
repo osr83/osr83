@@ -1,9 +1,11 @@
 """إدارة المخاطر: حجم اللوت، الاقتصاد الصافي للصفقة، وحواجز الخسارة اليومية.
-القاعدة: إذا لم يسمح الحد الأدنى للوت بالمخاطرة المحددة => رفض (لا تقريب لأعلى أبدًا)."""
+القاعدة: إذا لم يسمح الحد الأدنى للوت بالمخاطرة المحددة => رفض (لا تقريب لأعلى أبدًا).
+نسبة المخاطرة لكل صفقة محصورة في (0، 1%]: أي قيمة خارجها تُرفض هنا مهما كان مصدرها (الإعداد، الوسيط، سطر الأوامر).
+يوم حد الخسارة اليومية هو اليوم التقويمي بتوقيت UTC (يبدأ 04:00 بتوقيت الإمارات)، ويُؤخذ من وقت إغلاق الصفقة."""
 from __future__ import annotations
 import math
 from dataclasses import dataclass, field
-from .config import Account
+from .config import Account, MAX_RISK_PCT, risk_pct_error
 
 
 @dataclass
@@ -16,6 +18,7 @@ class Sizing:
     margin: float = 0.0
     notional: float = 0.0
     reason: str = ""
+    code: str = ""                   # رمز رفض صريح حين لا تكفي الحقول لتمييزه (مثل RISK_PCT_INVALID)
 
 
 def _floor_step(x: float, step: float) -> float:
@@ -29,6 +32,9 @@ def loss_per_lot(acct: Account, entry: float, stop: float) -> float:
 
 def lot_size(acct: Account, entry: float, stop: float, risk_pct: float | None = None) -> Sizing:
     rp = acct.risk_pct if risk_pct is None else risk_pct
+    bad = risk_pct_error(rp)
+    if bad:                                              # فشل مغلق: لا لوت لنسبة مخاطرة خارج القاعدة
+        return Sizing(False, reason=bad, code="RISK_PCT_INVALID")
     risk_usd = acct.balance * rp
     lpl = loss_per_lot(acct, entry, stop)
     if abs(entry - stop) <= 0:

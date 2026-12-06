@@ -1,0 +1,8 @@
+# مكتبات البحث الكمي فقط. المشغّل الحي وبوت Telegram لا يحتاجانها.
+# التثبيت:  python -m pip install -r requirements.txt -r requirements-research.txt
+# الحد الأدنى = الإصدار المثبت على جهاز التطوير (Python 3.13.18 على Linux، 6 ديسمبر 2026). إصدارات أقدم لم تُجرَّب.
+# الغرض المذكور بجانب كل مكتبة منقول عن docs/TOOLING_REVIEW_AR.md، والترخيص مقروء من بيانات الحزمة المثبتة.
+scipy>=1.18.1          # BSD-3-Clause — إحصاء، اختبار تبديل، Bootstrap
+scikit-learn>=1.9.1    # BSD-3-Clause — للفرضية H7 فقط
+lightgbm>=4.7.0        # MIT — للفرضية H7 فقط (النموذج يُحفظ نصًّا لا pickle)
+statsmodels>=0.15.0    # BSD-3-Clause — تصحيح Holm وأخطاء معيارية HAC

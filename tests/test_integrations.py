@@ -15,7 +15,7 @@ class FakeMT5:
         class I: trade_contract_size=1.0; volume_min=0.01; volume_step=0.01; volume_max=50.0; spread=640; digits=2; point=0.01; trade_stops_level=0; currency_profit="USD"
         return I
     def account_info(self):
-        class A: balance=100.0; leverage=400; currency="USD"; margin_so_call=60; margin_so_so=0
+        class A: balance=100.0; leverage=400; currency="USD"; margin_so_call=60; margin_so_so=0; trade_allowed=False   # جلسة مستثمر
         return A
     def symbol_info_tick(self, s):
         class T: bid=43521.75; ask=43528.15; time=1796496000
@@ -124,6 +124,22 @@ def test_every_other_mt5_function_is_blocked_and_never_reaches_the_module():
     assert sorted(raw.called) == sorted(READ_ONLY_14)
 
 
+def test_allowed_functions_come_back_as_thin_wrappers_not_the_modules_bound_functions():
+    """مراجعة الأمان S15: الدالة المسموحة لا تحمل ‎__self__‎ يعيد الوحدة الخام، والنداء يمرّ كما هو بوسائطه وقيمته."""
+    class Raw:
+        def __init__(self): self.seen = []
+        def symbol_info(self, name, *, extra=None): self.seen.append((name, extra)); return {"name": name}
+        def order_send(self, *a, **k): raise AssertionError("TRADE CALLED")
+    raw = Raw(); ro = ReadOnlyMT5(raw)
+    assert raw.symbol_info.__self__ is raw                    # الدالة المرتبطة الأصلية تعيد الوحدة: لهذا لا تُسلَّم كما هي
+    fn = ro.symbol_info
+    assert fn is not raw.symbol_info and not hasattr(fn, "__self__") and fn.__name__ == "symbol_info"
+    assert fn("BTCUSDm", extra=7) == {"name": "BTCUSDm"} and raw.seen == [("BTCUSDm", 7)]
+    assert getattr(ro, "version", None) is None               # دالة غير موجودة في الوحدة: AttributeError عند الطلب، كما كان
+    with pytest.raises(PermissionError): getattr(ro, "order" + "_send")
+    assert raw.seen == [("BTCUSDm", 7)]
+
+
 def test_calculators_are_reachable_and_constants_must_be_plain_ints():
     raw = Everything(); ro = ReadOnlyMT5(raw)
     assert ro.order_calc_margin(0, "BTCUSDm", 0.01, 60000.0) == 12.5 and ro.order_calc_profit(0, "BTCUSDm", 0.01, 1.0, 2.0) == 12.5
@@ -182,7 +198,7 @@ def env(monkeypatch, **kw):
 
 
 def test_connect_with_investor_credentials_passes_them_only_to_initialize(monkeypatch):
-    env(monkeypatch, MT5_LOGIN="40012345", MT5_INVESTOR_PASSWORD="inv-SECRET-pw", MT5_SERVER="Exness-MT5Trial9")
+    env(monkeypatch, MT5_LOGIN=str(Acct.login), MT5_INVESTOR_PASSWORD="inv-SECRET-pw", MT5_SERVER="Exness-MT5Trial9")
     m = ConnMT5(); b = MT5Bridge(m, symbol="BTCUSDm"); b.connect()
     assert m.init_args == ((), {"login": 40012345, "password": "inv-SECRET-pw", "server": "Exness-MT5Trial9"})
     assert b.readonly_session is True and b.attached is False
@@ -208,14 +224,48 @@ def test_trading_enabled_session_is_refused_by_default(monkeypatch):
     assert m.shut == 1 and b.readonly_session is False
     m2 = ConnMT5(trade_allowed=True); b2 = MT5Bridge(m2); b2.connect(attach=True, require_readonly=False)      # وضع التشخيص (exness_verify)
     assert b2.readonly_session is False and m2.shut == 0
-    env(monkeypatch, BTCPRO_ALLOW_TRADING_SESSION="1")
-    m3 = ConnMT5(trade_allowed=True); MT5Bridge(m3).connect(attach=True); assert m3.shut == 0
+    env(monkeypatch, BTCPRO_ALLOW_TRADING_SESSION="1")                                                     # لا تجاوز: المتغير لا يعطّل الرفض
+    m3 = ConnMT5(trade_allowed=True)
+    with pytest.raises(RuntimeError, match="كلمة مرور المستثمر"): MT5Bridge(m3).connect(attach=True)
+    assert m3.shut == 1
     for bad in ("order_send", "order_check", "positions_get"):                                             # الحجب قائم حتى في جلسة تداول
         with pytest.raises(PermissionError): getattr(b2.m, bad)
 
 
+def test_session_guard_fails_closed_on_truthy_non_bool_and_unknown_values(monkeypatch, tmp_path):
+    """trade_allowed قد يعود int أو numpy.bool_ من الطرفية؛ وقد لا يعود أصلًا. لا شيء من ذلك يُعامل كقراءة فقط."""
+    import numpy as np
+    from btcpro.mt5_bridge import session_is_readonly
+    assert session_is_readonly(False) is True and session_is_readonly(0) is True and session_is_readonly(np.bool_(False)) is True
+    for v in (True, 1, np.bool_(True), np.int64(1)):
+        assert session_is_readonly(v) is False, repr(v)
+    for v in (None, "false", 0.0, object()):
+        assert session_is_readonly(v) is None, repr(v)
+    env(monkeypatch)
+    for v in (1, np.bool_(True), None, "false"):
+        m = ConnMT5(trade_allowed=v); b = MT5Bridge(m)
+        with pytest.raises(RuntimeError, match="كلمة مرور المستثمر"): b.connect(attach=True)
+        assert m.shut == 1 and b.readonly_session is not True, repr(v)
+    # جلسة غير مؤكدة (وضع التشخيص) لا تكتب config/account.json ولا تضع verified
+    cfg = tmp_path / "config" / "account.json"; cfg.parent.mkdir(); save_account(Account(), cfg)
+    for v in (True, None):
+        b = MT5Bridge(ConnMT5(trade_allowed=v)); b.connect(attach=True, require_readonly=False)
+        with pytest.raises(RuntimeError, match="لم يُكتب الإعداد"): b.sync_account_config(cfg)
+        assert load_account(cfg) == Account() and not (tmp_path / "data" / "exness_spec.json").exists()
+
+
+def test_sync_refuses_an_account_currency_it_cannot_convert_and_writes_nothing(monkeypatch, tmp_path):
+    """رصيد بعملة غير USD/USC لا يُكتب كأنه دولار: RuntimeError، والإعداد لا يُمس."""
+    env(monkeypatch)
+    cfg = tmp_path / "config" / "account.json"; cfg.parent.mkdir(); save_account(Account(), cfg)
+    m = ConnMT5(); m.acct = type("A", (m.acct,), {"currency": "EUR"})
+    b = MT5Bridge(m); b.connect(attach=True)
+    with pytest.raises(RuntimeError, match="EUR"): b.sync_account_config(cfg)
+    assert load_account(cfg) == Account() and not (tmp_path / "data" / "exness_spec.json").exists()
+
+
 def test_connect_failures_are_clear_and_never_echo_the_password(monkeypatch):
-    env(monkeypatch, MT5_LOGIN="40012345", MT5_INVESTOR_PASSWORD="inv-SECRET-pw", MT5_SERVER="Exness-MT5Trial9")
+    env(monkeypatch, MT5_LOGIN=str(Acct.login), MT5_INVESTOR_PASSWORD="inv-SECRET-pw", MT5_SERVER="Exness-MT5Trial9")
     with pytest.raises(RuntimeError) as e: MT5Bridge(ConnMT5(ok=False)).connect()
     assert "Authorization failed" in str(e.value) and "inv-SECRET-pw" not in str(e.value) and "40012345" not in str(e.value)
     with pytest.raises(RuntimeError, match="لا حساب مسجّل"): MT5Bridge(ConnMT5(account=False)).connect()
@@ -362,3 +412,89 @@ def test_clock_skew_is_remeasured_once_when_the_first_reply_is_slow():
     assert abs(p.clock_skew_s()) < 0.03 and p.requests == 2 and abs(p.skew_rtt_s - 0.05) < 1e-6        # لا +0.45 ث من القياس البارد
     assert abs(p.clock_skew_s()) < 0.03 and p.requests == 2                                             # محفوظ نصف ساعة
     clk.t += 1801; p.clock_skew_s(); assert p.requests == 3                                             # اتصال دافئ: قياس واحد
+
+
+# ---------------------------------------------------------------------- فحص الاتصالات: الرصيد مخفي افتراضيًا، و‎.env.example‎
+import sys
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import check_connections as cc  # noqa: E402
+
+BALANCE_MARKS = ("98765", "98,765", "87654", "87,654")                 # رصيد وملكية مميّزان لا يشبهان أي رقم آخر في الناتج
+PRIVATE_MARKS = ("40012345", "Private Holder Name", "inv-SECRET-pw")
+
+
+class CheckMT5(ClockMT5):
+    """طرفية وهمية حية برمز BTCUSDm ورصيد مميّز."""
+    SYMBOL_TRADE_MODE_FULL = 4
+    def __init__(self, trade_allowed=False, **kw):
+        super().__init__(trade_allowed=trade_allowed, **kw)
+        self.acct = type("A", (Acct,), {"balance": 98765.43, "equity": 87654.32, "trade_allowed": trade_allowed})
+    def symbols_get(self, group=None):
+        class S:
+            name = "BTCUSDm"; description = "Bitcoin vs US Dollar"; path = "Crypto\\BTCUSDm"; visible = True; select = True
+            trade_mode = 4; currency_base = "BTC"; currency_profit = "USD"; currency_margin = "BTC"
+        return [S]
+
+
+def _mt5_line(monkeypatch, show, **kw):
+    env(monkeypatch); monkeypatch.setattr(cc, "load_account", lambda: Account(symbol="BTCUSDm"))
+    m = CheckMT5(offset_h=3.0, **kw)
+    return cc.mt5(show, mt5_module=m, sleep=m.sleep, clock=m.clock), m
+
+
+def test_check_connections_masks_balance_by_default(monkeypatch):
+    line, m = _mt5_line(monkeypatch, False)
+    assert "الرصيد مخفي" in line and "الملكية مخفي" in line and "الحساب ******45" in line and "الرمز BTCUSDm" in line
+    assert "قراءة فقط: نعم (مستثمر)" in line and "أقل لوت 0.01" in line and "فرق توقيت الخادم 3.0 س (مقيس)" in line
+    for mark in BALANCE_MARKS + PRIVATE_MARKS:
+        assert mark not in line, mark
+    assert m.shut == 1 and "order_send" not in m.calls                 # الجلسة تُغلق، ولا نداء تداول
+    assert cc.mt5.__defaults__[0] is False                             # الافتراضي في الدالة نفسها: إخفاء
+
+
+def test_check_connections_show_balance_reveals_only_balance_and_equity(monkeypatch):
+    line, m = _mt5_line(monkeypatch, True)
+    assert "الرصيد 98,765.43 USD" in line and "الملكية 87,654.32 USD" in line and "مخفي" not in line
+    for mark in PRIVATE_MARKS:
+        assert mark not in line, mark
+    flagged, m2 = _mt5_line(monkeypatch, False, trade_allowed=True)    # جلسة بكلمة المرور الرئيسية: تُذكر صراحة، والرصيد يبقى مخفيًا
+    assert "قراءة فقط: لا: الجلسة تسمح بالتداول" in flagged and "كلمة مرور المستثمر" in flagged and "الرصيد مخفي" in flagged and m2.shut == 1
+    assert cc.money(1234.5, "USC", True) == "1,234.50 USC" and cc.money(None, "USD", True) == "غير متاح" and cc.money(7, None, True) == "7.00"
+    assert cc.money(98765.43, "USD", False) == cc.HIDDEN == "مخفي"
+
+
+def test_check_connections_cli_flag_wiring_footer_and_truthful_docstring(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(cc, "load_env", lambda: seen.append("env") or [])
+    monkeypatch.setattr(cc, "binance", lambda: "bid 1 / ask 2 (ليست أسعار Exness)")
+    monkeypatch.setattr(cc, "telegram", lambda: (_ for _ in ()).throw(RuntimeError("x" * 400)))
+    monkeypatch.setattr(cc, "mt5", lambda show=False: seen.append(show) or f"الرصيد {cc.money(98765.43, 'USD', show)}")
+    out = []
+    assert cc.main([], out=out.append) == 0 and seen == ["env", False]
+    assert out[0].startswith("[OK]   Binance public") and out[1].startswith("[FAIL] Telegram: RuntimeError: x") and len(out[1]) < 200
+    assert out[2] == "[OK]   MT5 read-only: الرصيد مخفي" and out[3] == cc.HOW_TO_SHOW and "--show-balance" in out[3]
+    assert not any(mark in line for line in out for mark in BALANCE_MARKS)
+    out2 = []; seen.clear()
+    assert cc.main(["--show-balance"], out=out2.append) == 0 and seen == ["env", True]
+    assert out2[2] == "[OK]   MT5 read-only: الرصيد 98,765.43 USD" and "لا تلصق" in out2[3] and "الرصيد ظاهر" in out2[3]
+    with pytest.raises(SystemExit) as e: cc.main(["--help"])
+    assert e.value.code == 0 and "--show-balance" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as e: cc.main(["--balance"])
+    assert e.value.code == 2
+    doc = cc.__doc__
+    assert "--show-balance" in doc and "مخفيان افتراضيًا" in doc and "لا يطبعه أبدًا" in doc and "رسالة اختبار واحدة" in doc
+    assert "ولا رصيدًا" not in doc                                      # الوصف القديم لم يعد صحيحًا حرفيًا مع ‎--show-balance‎
+    src = (ROOT / "scripts" / "check_connections.py").read_text(encoding="utf-8")
+    assert "s['balance']" not in src and "load_env()\n\n\ndef" not in src   # لا طباعة رصيد خارج money()، ولا أثر جانبي عند الاستيراد
+
+
+def test_env_example_has_every_secret_name_and_no_values():
+    lines = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    kv = dict(l.split("=", 1) for l in lines if l.strip() and not l.startswith("#"))
+    assert list(kv) == ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_USER_ID", "MT5_LOGIN", "MT5_INVESTOR_PASSWORD", "MT5_SERVER"]
+    assert all(v == "" for v in kv.values()), "ملف المثال لا يحمل أي قيمة"
+    from btcpro import secrets_store
+    assert set(secrets_store.KEYS) <= set(kv) and secrets_store.USER_ID == "TELEGRAM_USER_ID"
+    text = "\n".join(lines)
+    assert "كلمة مرور المستثمر" in text and "telegram_setup.py" in text and "MT5_PASSWORD=" not in text

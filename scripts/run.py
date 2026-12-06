@@ -12,9 +12,15 @@
   --ack-halt            إقرار بمراجعة توقف "الخسائر المتتالية" لاستئناف التوصيات (يُسجَّل في السجل)
   --max-steps N         توقف بعد N دورة        --interval S   ثوانٍ بين الدورات        --once   دورة واحدة
   --dry-telegram        لا إرسال حقيقي: الرسائل في data/outbox.jsonl
+  --data-dir DIR        مجلد بديل لكل ملفات التشغيل (السجل، الحالة، outbox، state.json، اللوحة): تجربة لا تلمس data/
+التقارير: اليومي (23:00 الإمارات، أو متأخرًا إن كان المشغّل متوقفًا) والأسبوعي (الأحد، أو متأخرًا عند العودة) يمران من
+btcpro.reports.send_due_reports. إن أُغلقت صفقة بين 23:00 ومنتصف الليل يُرسل "تحديث ختامي" لليوم نفسه بعد انتهائه.
+وكل منها يحمل سلامة السجل وبصمة الرأس. كل ما يُرسل إلى Telegram يُعدّ: ما وصل وما لم يصل (سطر واحد في الطرفية عند الفشل).
 الأسرار لا تُطبع أبدًا. رمز Telegram يقرؤه btcpro/telegram_bot.py (البيئة ← حلقة المفاتيح ← ‎.env‎ المحلي).
 مصدر mt5 يلتصق بطرفية MetaTrader 5 المفتوحة والمسجّل فيها الدخول بكلمة مرور المستثمر (لا كلمة مرور في أي ملف)،
-أو يقرأ MT5_LOGIN/MT5_INVESTOR_PASSWORD/MT5_SERVER من البيئة أو ‎.env‎. يرفض العمل إن كانت الجلسة تسمح بالتداول.
+أو يقرأ MT5_LOGIN/MT5_INVESTOR_PASSWORD/MT5_SERVER من البيئة أو ‎.env‎. يرفض العمل إن كانت الجلسة تسمح بالتداول
+أو تعذر التأكد من أنها للقراءة فقط (لا تجاوز لهذا الرفض)، ويرفض حسابًا عملته غير USD/USC.
+لا تقويم اقتصادي متصل بالمشغّل: فيتو الأخبار غير مفعّل هنا، وكل توصية تقول ذلك صراحةً.
 الحالة المحفوظة: data/runner_state.json (التنبيهات، تاريخ آخر تقرير) + داخل السجل (آخر شمعة عولجت)."""
 from __future__ import annotations
 import argparse, json, os, signal, sys, threading, time
@@ -28,8 +34,8 @@ from btcpro.data_sources import BinancePublicProvider, MT5Provider, PriceGate  #
 from btcpro.ledger import Ledger  # noqa: E402
 from btcpro.monitor import Monitor, Assistant  # noqa: E402
 from btcpro.paper import PaperAccount  # noqa: E402
-from btcpro.reports import daily_report, due_daily, should_send_daily, should_send_weekly, uae_date, weekly_report  # noqa: E402
-from btcpro.telegram_bot import Telegram  # noqa: E402
+from btcpro.reports import send_due_reports  # noqa: E402
+from btcpro.telegram_bot import Telegram, api_base_notice  # noqa: E402
 
 DATA = ROOT / "data"
 
@@ -88,8 +94,9 @@ class Runner:
         self.dashboard, self.report_src = dashboard, (report_src if report_src is not None else mon.led)
         self.state = {"alerts_on": True, "last_daily": None, "last_weekly": None, **read_state(self.state_path)}
         self.mon.alerts_on = bool(self.state.get("alerts_on", True))            # يُستعاد بعد إعادة التشغيل
-        self.steps = 0; self.internal_fails = 0; self.tg_fails = 0; self.offset = 0; self.delays: list = []
+        self.steps = 0; self.internal_fails = 0; self.tg_fails = 0; self.tg_poll_errors = 0; self.offset = 0; self.delays: list = []
         self.reports_sent: list = []
+        self.mon.console = self.out                               # إشعار فشل التسليم يظهر في طرفية المشغّل (مرة واحدة)
         # ملخص الجلسة يعدّ الصفوف بعد هذا الرقم؛ يُمرَّر من main كي يشمل صف بدء الفترة الورقية إن كُتب في هذه الجلسة
         self.first_seq = first_seq if first_seq is not None else self.led.db.execute("select coalesce(max(seq), 0) from decisions").fetchone()[0]
 
@@ -107,7 +114,8 @@ class Runner:
             self.save_state()
 
     def send(self, text: str) -> bool:
-        return bool(self.tg.send(self.mon.tag(text)))
+        """كل رسائل المشغّل تمر من عدّاد التسليم في المراقب (ما وصل / ما لم يصل) وتحمل تنبيه مصدر السعر."""
+        return self.mon.deliver(self.mon.tag(text))
 
     # ---------- خطوة واحدة
     def step_once(self) -> float:
@@ -145,6 +153,7 @@ class Runner:
             return
         price = f"{self.mon.last_price:,.2f}" if self.mon.last_price is not None else "—"
         why = "; ".join((rec.vetoes or rec.reasons)[:3])
+        tags = f"[{','.join(dict.fromkeys(rec.veto_codes))}] " if rec.veto_codes else ""
         gate = ""
         if self.mon.last_gate is not None:
             g = self.mon.last_gate
@@ -152,29 +161,25 @@ class Runner:
         if analysed:
             row = self.led.db.execute("select seq, outcome from decisions where kind='CYCLE' order by seq desc limit 1").fetchone()
             self.out(f"{ts} | السعر {price} ({self.mon.p.name}) | قرار: {rec.decision} | النتيجة: {row['outcome']} | "
-                     f"سجل القرارات #{row['seq']} | {why}{gate}")
+                     f"سجل القرارات #{row['seq']} | {tags}{why}{gate}")
         else:
             self.out(f"{ts} | السعر {price} ({self.mon.p.name}) | لا شمعة 15m جديدة ولا محفز؛ القرار القائم: {rec.decision}{gate}")
 
     def _reports(self, now) -> None:
-        """التقرير اليومي (23:00 الإمارات) والأسبوعي (الأحد)، مرة واحدة لكل منهما، مع بصمة السجل.
-        إن كان المشغّل متوقفًا وقت التقرير يُرسل تقرير أمس متأخرًا عند العودة (reports.due_daily)، مرة واحدة."""
+        """التقرير اليومي (23:00 الإمارات) والأسبوعي (الأحد)، مرة واحدة لكل منهما، عبر reports.send_due_reports
+        (تعريف واحد للاستحقاق وللنص). كل تقرير يحمل سلامة السجل وبصمة الرأس. إن كان المشغّل متوقفًا وقت التقرير
+        يُرسل تقرير أمس متأخرًا عند العودة، مرة واحدة. تاريخ آخر إرسال يُحفظ في runner_state.json."""
         if not self.mon.alerts_on:
             return
         try:
-            last = self.state.get("last_daily")
-            day = uae_date(now) if should_send_daily(now, last, self.report_hour) else due_daily(now, last, self.report_hour)
-            if day is not None:
-                late = "" if day == uae_date(now) else "⏰ تقرير متأخر: المراقب كان متوقفًا وقت التقرير اليومي.\n\n"
-                if self.send(late + daily_report(self.report_src, now, day=day) + self._integrity_lines()):
-                    self.state["last_daily"] = day.isoformat(); self.reports_sent.append("daily"); self.save_state()
-            if should_send_weekly(now, self.state.get("last_weekly"), 6, self.report_hour):
-                if self.send(weekly_report(self.report_src, now)):
-                    self.state["last_weekly"] = uae_date(now).isoformat(); self.reports_sent.append("weekly"); self.save_state()
+            sent = send_due_reports(self.report_src, self.send, now, hour_uae=self.report_hour, weekly_weekday=6,
+                                    state=self.state, keys=("last_daily", "last_weekly"), footer=self._integrity_lines)
+            if sent:
+                self.reports_sent += sent; self.save_state()
         except Exception as e:                                   # تقرير فاشل لا يوقف المراقبة
             self.out(f"report: {type(e).__name__}: {str(e)[:160]}")
 
-    def _integrity_lines(self) -> str:
+    def _integrity_lines(self, kind: str = "daily") -> str:
         v = self.led.verify_chain()
         head = (f"\n\n🔒 سلامة السجل: {'سليم' if v['ok'] else 'خلل — ' + ' ؛ '.join(v['errors'][:2])}"
                 f" ({v['decisions']['rows']} قرار، {v['events']['rows']} حدث)\nبصمة الرأس: {v['anchor']}")
@@ -202,10 +207,10 @@ class Runner:
             try:
                 msgs, self.offset = self.tg.poll(self.offset, timeout=int(min(remaining, self.poll_timeout)))
                 for m in msgs:
-                    self.tg.send(self.mon.tag(self.tg.answer(m["text"], self.assistant)))
+                    self.send(self.tg.answer(m["text"], self.assistant))
                 self._sync_alerts(); self.tg_fails = 0
             except Exception as e:                               # TelegramError نصه منقّى من الرمز؛ غيره يُطبع نوعه فقط
-                self.tg_fails += 1
+                self.tg_fails += 1; self.tg_poll_errors += 1
                 safe = str(e) if type(e).__name__ == "TelegramError" else ""
                 self.out(f"telegram ({self.tg_fails}): {type(e).__name__} {safe[:160]}")
                 self.stop.wait(min(remaining, min(60.0, 5.0 * self.tg_fails)))
@@ -224,10 +229,18 @@ class Runner:
         """إغلاق منظم: حفظ الحالة، ملخص الجلسة، وفحص سلامة السجل."""
         self.save_state()
         rows = [dict(r) for r in self.led.db.execute(
-            "select seq, ts, kind, decision, outcome, rejected, vetoes, price from decisions where seq > ? order by seq", (self.first_seq,))]
+            "select seq, ts, kind, decision, outcome, rejected, vetoes, price, extra from decisions where seq > ? order by seq", (self.first_seq,))]
+        for row in rows:                                         # رموز الفيتو من الصف نفسه (extra.veto_codes)
+            try:
+                row["veto_codes"] = list((json.loads(row.pop("extra") or "{}") or {}).get("veto_codes") or [])
+            except (ValueError, AttributeError):
+                row["veto_codes"] = []
         v = self.led.verify_chain()
         return {"steps": self.steps, "analyses": self.mon.analyses, "outcomes": dict(self.mon.outcomes), "decision_rows": rows,
+                "veto_codes": dict(self.mon.veto_counts),
                 "ledger_ok": v["ok"], "ledger_errors": v["errors"], "anchor": v["anchor"], "reports_sent": self.reports_sent,
+                "telegram": {"sent": self.mon.sent, "failed": self.mon.send_failed, "photo_failed": self.mon.photo_failed,
+                             "poll_errors": self.tg_poll_errors},
                 "stopped_by_signal": self.stop.is_set()}
 
 
@@ -241,23 +254,31 @@ def build_source(source: str, out=print, *, config_path=None, mt5_module=None, r
         return BinancePublicProvider(), load_account(**cfg), None, None
     from btcpro.mt5_bridge import MT5Bridge
     acct = load_account(**cfg)
-    b = MT5Bridge(mt5_module, symbol=acct.symbol, clock=clock); b.connect(attach=True)   # يرفض جلسة تسمح بالتداول
-    name, why = b.pick_symbol(b.discover_btc(), preferred=acct.symbol)
-    if name is None:
-        raise RuntimeError(f"{why}. شغّل python scripts/exness_verify.py لرؤية الرموز المتاحة.")
-    if name != b.symbol:
-        b.symbol = name
-    b.m.symbol_select(name, True)
-    clk = b.calibrate_clock(sleep=sleep)
-    acct = b.sync_account_config(**cfg)
-    s = b.spec()
+    # connect يرفض (RuntimeError) كل جلسة لا يثبت أنها للقراءة فقط: تسمح بالتداول، أو نوعها غير معروف. لا تجاوز لذلك.
+    b = MT5Bridge(mt5_module, symbol=acct.symbol, clock=clock); b.connect(attach=True)
+    try:
+        if b.readonly_session is not True:                       # حزام ثانٍ: لا عبارة "قراءة فقط" ولا تشغيل بلا تأكيد
+            raise RuntimeError("تعذر التأكد من أن جلسة MetaTrader 5 للقراءة فقط. سجّل الدخول بكلمة مرور المستثمر ثم أعد التشغيل.")
+        name, why = b.pick_symbol(b.discover_btc(), preferred=acct.symbol)
+        if name is None:
+            raise RuntimeError(f"{why}. شغّل python scripts/exness_verify.py لرؤية الرموز المتاحة.")
+        if name != b.symbol:
+            b.symbol = name
+        b.m.symbol_select(name, True)
+        clk = b.calibrate_clock(sleep=sleep)
+        acct = b.sync_account_config(**cfg)                      # يرفض عملة حساب غير USD/USC ولا يكتب شيئًا عندها
+        s = b.spec()
+    except Exception:
+        try:
+            b.m.shutdown()                                       # لا تبقى الطرفية مربوطة بعد رفض التجهيز
+        except Exception:
+            pass
+        raise
     out(f"Exness (قراءة فقط): الحساب {s['login_masked']} | الرمز {s['symbol']} ({why}) | أقل لوت {s['min_lot']:g} | "
         f"قيمة 1$ حركة للوت {acct.contract_size:g}$ | السبريد الآن {acct.spread:.2f}$ | "
         f"فرق توقيت الخادم {clk.get('offset_hours')} س ({'مقيس' if clk.get('verified') else 'غير مؤكد: ' + str(clk.get('note'))})")
     if not clk.get("verified"):
         out("تنبيه: فرق توقيت الخادم غير مؤكد؛ بوابة السعر ستحجب التوصيات إن بدا التيك قديمًا. أعد التشغيل والسوق يتحرك.")
-    if not acct.verified:
-        out("تنبيه: عملة الحساب غير مدعومة في حسابات المخاطر؛ راجع scripts/exness_verify.py قبل الاعتماد على الأرقام.")
     prov = MT5Provider(b); ref = ref or BinancePublicProvider()
     gate = PriceGate(prov.tick, ref.book_ticker, max_tick_age_s=acct.max_tick_age_s, max_diff_bps=acct.max_price_diff_bps,
                      symbol=b.symbol, ref_source=f"{ref.name} {ref.symbol}", **({} if csv_path is None else {"csv_path": csv_path}))
@@ -289,8 +310,10 @@ def main(argv=None) -> int:
     ap.add_argument("--paper-reset", action="store_true", help="ابدأ فترة ورقية جديدة (السجل القديم يبقى كما هو ولا يُحذف)")
     ap.add_argument("--ack-halt", action="store_true", help="إقرار توقف الخسائر المتتالية بعد المراجعة (يُسجَّل في السجل)")
     ap.add_argument("--dry-telegram", action="store_true", help="لا إرسال فعلي: الرسائل تُكتب في data/outbox.jsonl")
-    ap.add_argument("--ledger", default=str(DATA / "ledger.db"), help="مسار سجل SQLite")
-    ap.add_argument("--state", default=str(DATA / "runner_state.json"), help="ملف حالة المشغّل (التنبيهات، آخر تقرير)")
+    ap.add_argument("--data-dir", default=None,
+                    help="مجلد بديل لكل ملفات التشغيل (السجل، حالة المشغّل، outbox، state.json، اللوحة، price_diff.csv). الافتراضي data/")
+    ap.add_argument("--ledger", default=None, help="مسار سجل SQLite (الافتراضي data/ledger.db أو داخل --data-dir)")
+    ap.add_argument("--state", default=None, help="ملف حالة المشغّل: التنبيهات وآخر تقرير (الافتراضي data/runner_state.json)")
     ap.add_argument("--max-backoff", type=float, default=900.0, help="أقصى انتظار بالثواني عند انقطاع البيانات")
     ap.add_argument("--no-dashboard", action="store_true", help="لا تبنِ لوحة التحكم")
     ap.add_argument("--verify-ledger", action="store_true", help="تحقق من سلامة السجل (سلسلة البصمات) واخرج")
@@ -301,6 +324,10 @@ def main(argv=None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
+    ddir = Path(a.data_dir) if a.data_dir else None              # None: المسارات الافتراضية كما هي
+    home = ddir or DATA
+    a.ledger = a.ledger or str(home / "ledger.db")
+    a.state = a.state or str(home / "runner_state.json")
     if a.verify_ledger:
         return verify_ledger(Path(a.ledger), a.anchor)
     if a.interval < 1:
@@ -313,7 +340,7 @@ def main(argv=None) -> int:
     bridge = None
     try:
         try:
-            prov, acct, gate, bridge = build_source(a.source)
+            prov, acct, gate, bridge = build_source(a.source, **({} if ddir is None else {"csv_path": ddir / "price_diff.csv"}))
         except ImportError:
             print("[خطأ] مكتبة MetaTrader5 غير مثبتة. المصدر mt5 يعمل على Windows فقط بجوار برنامج MetaTrader 5 من Exness:\n"
                   "       pip install MetaTrader5   (ثم راجع docs/EXNESS_VERIFY_AR.md)"); return 2
@@ -325,13 +352,14 @@ def main(argv=None) -> int:
         if a.ack_halt:
             print("إقرار التوقف: " + ("سُجّل وصُفّر عدّاد الخسائر المتتالية." if paper.ack_halt(now(), "ack via --ack-halt")
                                       else "لا توقف بسبب خسائر متتالية الآن؛ لم يُسجَّل شيء."))
-        tg = Telegram(token="", chat_id="") if a.dry_telegram else Telegram()
-        mon = Monitor(prov, acct, led, tg, paper=paper, gate=gate)
+        box = {} if ddir is None else {"outbox": ddir / "outbox.jsonl"}
+        tg = Telegram(token="", chat_id="", **box) if a.dry_telegram else Telegram(**box)
+        mon = Monitor(prov, acct, led, tg, paper=paper, gate=gate, **({} if ddir is None else {"state_path": ddir / "state.json"}))
         dash = None
         if not a.no_dashboard:
             try:
                 import build as _dash
-                dash = lambda sp: _dash.build(sp)
+                dash = (lambda sp: _dash.build(sp)) if ddir is None else (lambda sp: _dash.build(sp, ddir / "dashboard.html"))
             except Exception as e:
                 print(f"dashboard: غير متاحة ({type(e).__name__})")
         report_src = a.ledger if a.ledger != ":memory:" else led
@@ -351,11 +379,17 @@ def main(argv=None) -> int:
                    now_fn=now, stop=stop, max_backoff=a.max_backoff, dashboard=dash, report_src=report_src, first_seq=seq0)
         print(f"الوضع: {'ورقي' if a.paper else 'رصيد الحساب من الإعداد'} | {paper.summary_ar()}"
               + (" | فترة ورقية جديدة" if paper.new_epoch else " | استكمال الفترة السابقة"))
+        still_open = led.open_recs()
+        if paper.new_epoch and still_open:                       # توصية صدرت قبل بدء الفترة الجديدة وما زالت مفتوحة
+            print(f"تنبيه: {len(still_open)} توصية مفتوحة من الفترة الورقية السابقة تبقى متابَعة حتى تُغلق. نتيجتها تُحسب على "
+                  "فترتها السابقة: لا تدخل رصيد الفترة الجديدة ولا حد الخسارة اليومي ولا عدّاد الخسائر المتتالية.")
         halted, why = paper.halted(now())
         if halted:
             print(f"تنبيه: التوصيات متوقفة بقاعدة المخاطر: {why}")
-        print("Telegram:", "محاكاة (dry-run): الرسائل في data/outbox.jsonl" if tg.dry else "متصل",
+        print("Telegram:", f"محاكاة (dry-run): الرسائل في {tg.outbox}" if tg.dry else "متصل",
               "| التنبيهات:", "تعمل" if mon.alerts_on else "موقوفة (من جلسة سابقة)")
+        if not tg.dry and api_base_notice(tg.api_base):          # الرمز والرسائل تذهب إلى خادم غير api.telegram.org: يُقال صراحةً
+            print(api_base_notice(tg.api_base))
         print(f"السجل: {a.ledger} | الفاصل {a.interval:g} ث" + (f" | يتوقف بعد {r.max_steps} دورة" if r.max_steps else " | Ctrl+C للإيقاف"))
         if mon.alerts_on:
             r.send(f"▶️ بدأ المراقب. المصدر: {prov.name} | الوضع: {'ورقي' if a.paper else 'رصيد الإعداد'} | تحليل فقط، لا تنفيذ.")
@@ -365,14 +399,21 @@ def main(argv=None) -> int:
             summary = r.finish(); summary["stopped_by_signal"] = True
         if mon.alerts_on:
             r.send("⏹️ توقف المراقب (إيقاف منظم). لا متابعة للتوصيات المفتوحة حتى يُشغَّل من جديد.")
+        summary["telegram"].update(sent=mon.sent, failed=mon.send_failed, photo_failed=mon.photo_failed)   # يشمل رسالة التوقف
         print("-" * 60)
         print(f"انتهت الجلسة: {summary['steps']} دورة | {summary['analyses']} تحليل | النتائج: {summary['outcomes'] or '—'}"
               + (" | أُوقفت بإشارة" if summary["stopped_by_signal"] else ""))
         print(f"صفوف أُلحقت بسجل القرارات في هذه الجلسة: {len(summary['decision_rows'])}")
         for row in summary["decision_rows"][-12:]:
             vet = "; ".join(json.loads(row["vetoes"] or "[]")[:2])
+            tags = f"[{','.join(dict.fromkeys(row['veto_codes']))}] " if row["veto_codes"] else ""
             print(f"  #{row['seq']} {row['ts'][:19]} {row['kind']:<7} {row['decision']:<4} {row['outcome']:<18} "
-                  f"{'' if row['price'] is None else format(row['price'], ',.2f')} {vet}")
+                  f"{'' if row['price'] is None else format(row['price'], ',.2f')} {tags}{vet}")
+        t = summary["telegram"]
+        print(f"رموز الفيتو في هذه الجلسة: {summary['veto_codes'] or '—'}")
+        print(f"رسائل Telegram: وصلت {t['sent']}" + (" (محاكاة: كُتبت في outbox)" if tg.dry else "") + f" | لم تصل {t['failed']}"
+              + (f" | صور لم تصل {t['photo_failed']}" if t["photo_failed"] else "")
+              + (f" | أخطاء استقبال {t['poll_errors']}" if t["poll_errors"] else ""))
         print(f"سلامة السجل: {'سليم' if summary['ledger_ok'] else 'خلل: ' + ' ؛ '.join(summary['ledger_errors'][:3])} | بصمة الرأس: {summary['anchor']}")
         print(paper.summary_ar())
         led.db.close()

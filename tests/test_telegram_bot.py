@@ -411,6 +411,38 @@ def test_scrub_and_api_base_guard(monkeypatch):
     with pytest.raises(ValueError): Telegram(token=TOKEN, chat_id="1")
 
 
+def test_api_base_validates_the_host_the_http_library_really_contacts(monkeypatch):
+    """urlparse وrequests يقرآن "http://HOST\\@127.0.0.1" باختلاف: الأول يرى 127.0.0.1 والثانية تتصل بـHOST والرمز في المسار."""
+    import urllib3
+    monkeypatch.delenv("TELEGRAM_API_BASE", raising=False)
+    for bad in ("http://attacker.example\\@127.0.0.1", "http://attacker.example\\@localhost:8081", "http://localhost@example.com",
+                "https://user:pw@api.telegram.org", "https://api.telegram.org?x=1", "https://api.telegram.org#frag", "https://a b.example",
+                "http://127.0.0.1\t.example.com", "https://[::1", "http://127.0.0.1.example.com"):
+        with pytest.raises(ValueError): tb.api_base(bad)
+    for good, host in (("https://api.telegram.org", "api.telegram.org"), ("http://127.0.0.1:8081", "127.0.0.1"),
+                       ("http://localhost:8081/", "localhost"), ("http://[::1]:8081", "[::1]"), ("https://other.example", "other.example")):
+        base = tb.api_base(good)
+        url = requests.Request("GET", f"{base}/bot{TOKEN}/getMe").prepare().url
+        assert urllib3.util.parse_url(url).host == host, good                        # المضيف المفحوص هو المضيف المتصَل به
+    # عنوان غير Telegram الرسمي يُقال صراحةً (اسم المضيف فقط، بلا رمز)
+    assert tb.api_base_notice() == "" and tb.api_base_notice("https://api.telegram.org/") == ""
+    note = tb.api_base_notice("https://other.example")
+    assert "other.example" in note and "api.telegram.org" in note and "BotFather" in note and TOKEN not in note
+    assert "127.0.0.1" in tb.api_base_notice("http://127.0.0.1:8081") and "اختبار" in tb.api_base_notice("http://127.0.0.1:8081")
+    assert tb.api_base_notice("http://evil.example").startswith("تنبيه")           # قيمة مرفوضة: تنبيه لا استثناء
+
+
+def test_token_url_is_not_left_in_frame_locals_of_a_failed_request(monkeypatch, tmp_path):
+    """مسجّل أعطال يطبع المتغيرات المحلية (pytest -l، rich show_locals) لا يجد الرمز في إطارات الاستثناء."""
+    monkeypatch.setenv("TELEGRAM_API_BASE", f"http://127.0.0.1:{closed_port()}")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost"); monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    tg = bot(tmp_path, max_retries=0)
+    with pytest.raises(TelegramError) as ei:
+        tg.get_me()
+    shown = "".join(traceback.TracebackException.from_exception(ei.value, capture_locals=True).format())
+    assert TOKEN not in shown and TOKEN.split(":")[1] not in shown and "_request" in shown
+
+
 # ------------------------------------------------------------------ offset والرسائل القديمة والمعدل
 def test_offset_is_persisted_and_old_commands_not_replayed_after_restart(mock, tmp_path):
     tg = bot(tmp_path); mock.push_message("أوقف التنبيهات"); mock.push_message("حلل")
@@ -564,10 +596,24 @@ def test_secrets_dotenv_is_0600_and_preserves_other_lines(monkeypatch, tmp_path)
 def test_secrets_windows_path_warns_that_chmod_is_weak(monkeypatch, tmp_path):
     monkeypatch.setenv("BTCPRO_SECRETS_BACKEND", "dotenv"); monkeypatch.setattr(secrets_store, "IS_WINDOWS", True)
     chmods = []; monkeypatch.setattr(secrets_store.os, "chmod", lambda *a, **k: chmods.append(a))
-    res = secrets_store.save({"TELEGRAM_BOT_TOKEN": TOKEN}, env_path=tmp_path / ".env")
+    # الافتراضي (auto) على Windows بلا keyring حقيقي: لا ملف نصي. الرفض قبل أي كتابة وبلا الرمز في الرسالة.
+    assert "keyring" in secrets_store.backend_error("auto") and secrets_store.backend_error("dotenv") == ""
+    with pytest.raises(RuntimeError, match="pip install keyring") as ei:
+        secrets_store.save({"TELEGRAM_BOT_TOKEN": TOKEN}, env_path=tmp_path / ".env")
+    assert TOKEN not in str(ei.value) and not (tmp_path / ".env").exists() and "--backend dotenv" in str(ei.value).replace("\u200e", "")
+    # الملف النصي باختيار صريح فقط، ومعه التحذير
+    res = secrets_store.save({"TELEGRAM_BOT_TOKEN": TOKEN}, env_path=tmp_path / ".env", backend="dotenv")
     assert res.backend == "dotenv" and chmods == []                      # لا ادعاء حماية بـchmod على Windows
     assert any("Windows" in w and "keyring" in w for w in res.warnings) and TOKEN not in " ".join(res.warnings)
     assert secrets_store.read_env_file(tmp_path / ".env") == {"TELEGRAM_BOT_TOKEN": TOKEN}
+
+
+def test_windows_auto_never_falls_back_to_a_plain_file_when_the_keyring_save_fails(monkeypatch, tmp_path):
+    monkeypatch.delenv("BTCPRO_SECRETS_BACKEND", raising=False); monkeypatch.setattr(secrets_store, "IS_WINDOWS", True)
+    kr = FakeKeyring(_backend("keyring.backends.Windows", "WinVaultKeyring", 5), broken=True); monkeypatch.setitem(sys.modules, "keyring", kr)
+    with pytest.raises(RuntimeError) as ei:
+        secrets_store.save({"TELEGRAM_BOT_TOKEN": TOKEN}, env_path=tmp_path / ".env")
+    assert TOKEN not in str(ei.value) and not (tmp_path / ".env").exists()
 
 
 class FakeKeyring(types.ModuleType):
@@ -726,6 +772,20 @@ def test_setup_refuses_to_read_token_when_echo_cannot_be_hidden(mock, tmp_path, 
     assert rc == 2 and "إخفاء" in con.text and mock.calls == [] and not (tmp_path / ".env").exists()
 
 
+def test_setup_on_windows_without_keyring_stops_before_asking_for_the_token(mock, tmp_path, monkeypatch):
+    """على Windows لا يحمي chmod ملف ‎.env‎: بلا keyring حقيقي يتوقف الإعداد قبل طلب الرمز. الملف النصي باختيار صريح فقط."""
+    monkeypatch.setattr(secrets_store, "IS_WINDOWS", True)                # fixture mock يعطّل keyring (BTCPRO_SECRETS_BACKEND=dotenv)
+    con = Console(); rc, prompts = run_setup(tmp_path, con)
+    assert rc == 2 and prompts == [] and mock.calls == [] and not (tmp_path / ".env").exists()   # لم يُسأل عن الرمز ولم يُتصل بأحد
+    assert "pip install keyring" in con.text and "--backend dotenv" in con.text.replace("\u200e", "") and TOKEN not in con.text
+    con = Console(lambda code, n: mock.push_message(f"/start {code}"))
+    rc, prompts = run_setup(tmp_path, con, argv=("--backend", "dotenv"))                         # اختيار صريح عن علم
+    assert rc == 0 and len(prompts) == 1 and "نصًّا صريحًا" in con.text and TOKEN not in con.text
+    assert secrets_store.read_env_file(tmp_path / ".env")["TELEGRAM_BOT_TOKEN"] == TOKEN
+    con = Console(); rc, prompts = run_setup(tmp_path / "k", con, argv=("--backend", "keyring"))
+    assert rc == 2 and prompts == [] and "keyring" in con.text                                   # طلب keyring وهو غير متاح: توقف قبل الرمز
+
+
 def test_setup_has_no_token_cli_argument():
     with pytest.raises(SystemExit):
         telegram_setup.main(["--token", TOKEN], out=lambda *a: None)
@@ -742,3 +802,58 @@ def test_setup_stores_in_keyring_when_available(mock, tmp_path, monkeypatch):
     assert kr.store == {(secrets_store.SERVICE, "TELEGRAM_BOT_TOKEN"): TOKEN, (secrets_store.SERVICE, "TELEGRAM_CHAT_ID"): str(OWNER_ID),
                         (secrets_store.SERVICE, "TELEGRAM_USER_ID"): str(OWNER_ID)}
     assert TOKEN not in con.text
+
+
+# ------------------------------------------------------------------ إشعارات العميل: بلا أسعار، وتحمل تنبيه المصدر حين يُربط مراقب
+NOT_EXNESS = "وليست أسعار Exness"
+
+
+def _monitor_for(tg, tmp_path):
+    from btcpro.config import Account
+    from btcpro.data_sources import SyntheticProvider
+    from btcpro.ledger import Ledger
+    from btcpro.monitor import Assistant, Monitor
+    p = SyntheticProvider(days=100, seed=7); t = p.base.index[85 * 288].to_pydatetime()
+    mon = Monitor(p, Account(balance=5000), Ledger(), tg, state_path=tmp_path / "s.json")
+    return mon, Assistant(mon, lambda: t)
+
+
+def test_client_notices_are_price_free_without_a_monitor(mock, tmp_path):
+    clock = [5000.0]
+    tg = bot(tmp_path, max_update_age_min=10, max_commands_per_minute=2, clock=lambda: clock[0]); ctx = Ctx()
+    assert tg.tagger is None
+    mock.push_message("أوقف التنبيهات", date=time.time() - 3600)
+    for _ in range(4): mock.push_message("حلل البيتكوين الآن")
+    tg.serve_once(ctx)
+    notices = [t for t in mock.texts() if "تجاهلت 1 رسالة قديمة" in t or "طلبات كثيرة" in t]
+    assert len(notices) == 2 and len(ctx.calls) == 2
+    for n in notices:                                                   # لا سعر ولا مستوى ولا رقم سوق: أعداد وحدود فقط
+        assert NOT_EXNESS not in n and "$" not in n and "السعر" not in n and not re.search(r"\d{3,}", n), n
+
+
+def test_client_notices_and_answers_carry_the_not_exness_notice_once_when_monitor_is_attached(mock, tmp_path):
+    clock = [5000.0]
+    tg = bot(tmp_path, max_update_age_min=10, max_commands_per_minute=2, clock=lambda: clock[0])
+    mon, assistant = _monitor_for(tg, tmp_path)
+    assert tg.tagger == mon.tag and NOT_EXNESS in mon.notice                 # المراقب يربط دالة التنبيه عند الإنشاء
+    mock.push_message("أوقف التنبيهات", date=time.time() - 3600)
+    mock.push_message("أعطني ملخص السوق"); mock.push_message("أعطني نتائج توصيات اليوم")
+    for _ in range(3): mock.push_message("حلل البيتكوين الآن")
+    tg.serve_once(assistant)
+    texts = mock.texts()
+    stale = [t for t in texts if "تجاهلت 1 رسالة قديمة" in t]; limited = [t for t in texts if "طلبات كثيرة" in t]
+    assert len(stale) == 1 and len(limited) == 1 and len(texts) == 4 and mon.alerts_on is True   # الأمر القديم لم يُنفَّذ
+    assert all(t.count(NOT_EXNESS) == 1 for t in texts), [t.count(NOT_EXNESS) for t in texts]     # في كل رسالة، مرة واحدة
+    assert any("القرار الحالي" in t for t in texts) and any("نتائج اليوم (افتراضية)" in t for t in texts)
+
+
+def test_broken_tagger_never_blocks_a_message(mock, tmp_path):
+    tg = bot(tmp_path, max_update_age_min=10); ctx = Ctx()
+    tg.tagger = lambda text: 1 / 0
+    mock.push_message("أوقف التنبيهات", date=time.time() - 3600); mock.push_message("حلل البيتكوين الآن")
+    tg.serve_once(ctx)
+    assert sum("تجاهلت 1 رسالة قديمة" in t for t in mock.texts()) == 1 and len(mock.sent) == 2 and tg.failed == 0
+    tg.tagger = lambda text: text + "\n[وسم]"
+    mock.push_message("حلل البيتكوين الآن"); tg.serve_once(ctx, 1002)
+    assert mock.texts()[-1].endswith("[وسم]")
+    assert Telegram(token="", chat_id="", outbox=tmp_path / "dry.jsonl")._tagged("نص") == "نص"   # بلا مراقب: النص كما هو

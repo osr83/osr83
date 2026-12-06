@@ -5,13 +5,14 @@
 لا يفتح ولا يعدّل ولا يغلق أي صفقة: يقرأ مواصفات الحساب والرموز والأسعار فقط، ودوال التداول محجوبة في الجسر.
 يطبع قائمة تحقق عربية ويكتب (كلها داخل data/ المستثنى من git):
     data/exness_spec.json     كل ما قُرئ (محلي: فيه الرصيد)
-    data/exness_share.json    النسخة التي ترسلها: بلا رصيد، ورقم الحساب مخفي إلا آخر رقمين
+    data/exness_share.json    النسخة التي ترسلها: بلا رصيد، بلا اسم خادم التداول، بلا مسارات جهازك، ورقم الحساب مخفي إلا آخر رقمين
     data/exness_verify.log    القائمة نفسها نصًا (افتحها بـNotepad إن ظهرت العربية مقطّعة في الطرفية)
     data/price_diff.csv       مقارنات سعر Exness بسعر Binance المرجعي (إلحاق)
 
 الدخول: الأبسط أن تفتح MetaTrader 5 وتسجّل الدخول يدويًا بكلمة مرور المستثمر ثم تشغّل الأمر (لا تُكتب كلمة المرور في أي ملف).
 أو ضع MT5_LOGIN وMT5_INVESTOR_PASSWORD وMT5_SERVER في ‎.env‎. لا تُطبع كلمة المرور أبدًا، ورقم الحساب يظهر مخفيًا.
 خيارات: --samples N (عدد مقارنات السعر، الافتراضي 10)  --pause S  --no-reference  --apply (يكتب المواصفات في config/account.json)
+‎--apply‎ لا يكتب شيئًا إلا من جلسة مؤكدة للقراءة فقط (كلمة مرور المستثمر) وبعملة حساب مدعومة (USD أو USC)؛ غير ذلك يطبع السبب ويخرج برمز 1.
 """
 from __future__ import annotations
 import argparse, json, statistics, sys, time
@@ -26,6 +27,8 @@ from btcpro.mt5_bridge import CCY_TO_USD, MT5Bridge  # noqa: E402
 
 DATA = ROOT / "data"
 LOCAL_ONLY = ("balance", "equity", "credit", "margin", "margin_free", "margin_level")   # لا تدخل نسخة المشاركة
+SHARE_HIDDEN = LOCAL_ONLY + ("server",)      # اسم خادم التداول مع آخر رقمين من الحساب يضيّق هوية الحساب: يبقى محليًا
+SERVER_MASK = "(محجوب في نسخة المشاركة)"
 TRADE_MODE_AR = {"demo": "تجريبي (Demo)", "real": "حقيقي (Real)", "contest": "مسابقة (Contest)", "unknown": "غير معروف"}
 MARGIN_MODE_AR = {"retail_hedging": "Hedging (مراكز متعددة للرمز)", "retail_netting": "Netting (مركز واحد للرمز)",
                   "exchange": "Exchange", "unknown": "غير معروف"}
@@ -178,7 +181,8 @@ def build_report(bridge: MT5Bridge, cfg: Account, *, samples: int = 10, pause: f
                "diff_bps_median": statistics.median(bps) if bps else None, "diff_bps_min": min(bps) if bps else None,
                "diff_bps_max": max(bps) if bps else None, "diff_usd_median": statistics.median([r["diff_usd"] for r in rows if r["diff_usd"] is not None]) if bps else None,
                "tick_age_s_max": max(ages) if ages else None, "device_clock_minus_binance_s": (-skew if skew is not None else None),
-               "csv": str(csv_path) if csv_path else None, "first_reasons": next((r["reasons"] for r in rows if not r["ok"]), [])}
+               # اسم الملف فقط: المسار الكامل يحمل اسم مستخدم الجهاز (C:\\Users\\<الاسم>\\…) وهذا القسم يدخل نسخة المشاركة
+               "csv": Path(csv_path).name if csv_path else None, "first_reasons": next((r["reasons"] for r in rows if not r["ok"]), [])}
         rep["reconciliation"] = rec
         if skew is not None and abs(skew) > 2:
             add("warn", "ساعة الجهاز", f"ساعة جهازك تختلف عن ساعة Binance بـ{-skew:+.1f} ث. اضبط مزامنة الوقت في Windows؛ عمر التيك يتأثر بها.")
@@ -230,9 +234,14 @@ def build_report(bridge: MT5Bridge, cfg: Account, *, samples: int = 10, pause: f
 
 
 def share_block(rep: dict) -> dict:
-    """ما يُرسل: مواصفات فقط. بلا رصيد ولا Equity ولا هامش، ورقم الحساب مخفي إلا آخر رقمين."""
-    acc = {k: v for k, v in (rep.get("account") or {}).items() if k not in LOCAL_ONLY}
-    checks = [c for c in rep.get("checks", []) if "محلي" not in c["title"]]
+    """ما يُرسل: مواصفات فقط. بلا رصيد ولا Equity ولا هامش، بلا اسم خادم التداول، بلا مسار محلي،
+    ورقم الحساب مخفي إلا آخر رقمين."""
+    full = rep.get("account") or {}
+    acc = {k: v for k, v in full.items() if k not in SHARE_HIDDEN}
+    server = str(full.get("server") or "")
+    hide = (lambda t: t.replace(server, SERVER_MASK)) if server else (lambda t: t)
+    checks = [{**c, "title": hide(str(c["title"])), "detail": hide(str(c["detail"]))}
+              for c in rep.get("checks", []) if "محلي" not in c["title"]]
     return {"tool": rep.get("tool"), "generated_utc": rep.get("generated_utc"), "terminal": rep.get("terminal"),
             "session": rep.get("session"), "account": acc, "primary_symbol": rep.get("primary_symbol"),
             "primary_reason": rep.get("primary_reason"), "symbols_found": rep.get("symbols_found"),
@@ -257,7 +266,8 @@ def format_checklist(rep: dict) -> str:
 # ------------------------------------------------------------------ التشغيل
 def main(argv=None, mt5_module=None, data_dir: Path = DATA, config_path: Path = CONFIG_PATH, ref="auto", sleep=time.sleep,
          clock=time.time) -> int:
-    """رمز الخروج: 0 لا أخطاء في القائمة، 1 وُجد بند [خطأ] (مثل جلسة تسمح بالتداول أو لا رمز BTC)، 2 تعذر الاتصال أصلًا.
+    """رمز الخروج: 0 لا أخطاء في القائمة، 1 وُجد بند [خطأ] (مثل جلسة تسمح بالتداول أو لا رمز BTC) أو رُفض ‎--apply‎،
+    2 تعذر الاتصال أصلًا.
     mt5_module/ref/sleep/clock للاختبار بمحاكٍ فقط؛ على جهازك لا تمرّر شيئًا."""
     ap = argparse.ArgumentParser(description="تحقق للقراءة فقط من حساب Exness عبر MetaTrader 5")
     ap.add_argument("--samples", type=int, default=10, help="عدد مقارنات السعر مع Binance")
@@ -300,17 +310,31 @@ def main(argv=None, mt5_module=None, data_dir: Path = DATA, config_path: Path = 
         (data_dir / "exness_share.json").write_text(json.dumps(rep["share"], ensure_ascii=False, indent=2, default=str), encoding="utf-8")
         (data_dir / "exness_verify.log").write_text(text + "\n", encoding="utf-8-sig")
         print(text)
+        refused = False
         if a.apply:
-            if rep.get("primary_symbol") and rep.get("usd_terms") and rep["usd_terms"]["supported"]:
-                new = bridge.sync_account_config(config_path)
-                # sync يعيد كتابة exness_spec.json بصيغته المختصرة؛ نعيد التقرير الكامل
-                (data_dir / "exness_spec.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-                print(f"\nكُتبت المواصفات الفعلية في {config_path} (الرمز {new.symbol}، أقل لوت {new.min_lot:g}، verified={new.verified}).")
+            # الكتابة من جلسة مؤكدة للقراءة فقط وحدها: إعداد verified=true مكتوب من جلسة كلمة المرور الرئيسية يخالف وعد الأدلة
+            if bridge.readonly_session is not True:
+                refused = True
+                print("\nلم يُكتب الإعداد: " + ("هذه الجلسة تسمح بالتداول (الدخول بكلمة المرور الرئيسية)." if bridge.readonly_session is False
+                                                else "تعذر التأكد من أن الجلسة للقراءة فقط.")
+                      + " سجّل الدخول في MetaTrader 5 بكلمة مرور المستثمر ثم أعد الأمر مع ‎--apply‎.")
+            elif rep.get("primary_symbol") and rep.get("usd_terms") and rep["usd_terms"]["supported"]:
+                try:
+                    new = bridge.sync_account_config(config_path)
+                except RuntimeError as e:                         # الجسر يرفض بدوره (فشل مغلق) ولا يكتب شيئًا
+                    refused = True; new = None
+                    print(f"\nلم يُكتب الإعداد: {e}")
+                if new is not None:
+                    # sync يعيد كتابة exness_spec.json بصيغته المختصرة؛ نعيد التقرير الكامل
+                    (data_dir / "exness_spec.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+                    print(f"\nكُتبت المواصفات الفعلية في {config_path} (الرمز {new.symbol}، أقل لوت {new.min_lot:g}، verified={new.verified}).")
             else:
+                refused = True
                 print("\nلم يُكتب الإعداد: لا رمز معتمدًا أو عملة الحساب غير مدعومة.")
-        print("\nما ترسله: محتوى الملف  " + str(data_dir / "exness_share.json") + "  (بلا رصيد، ورقم الحساب مخفي).\n"
+        print("\nما ترسله: محتوى الملف  " + str(data_dir / "exness_share.json")
+              + "  (بلا رصيد، بلا اسم الخادم، بلا مسارات جهازك، ورقم الحساب مخفي).\n"
               "ما لا ترسله أبدًا: كلمة المرور (المستثمر أو الرئيسية)، ملف ‎.env‎، رقم الحساب كاملًا، ولقطة شاشة تظهر أيًّا منها.")
-        return 1 if any(c["status"] == "fail" for c in rep["checks"]) else 0
+        return 1 if refused or any(c["status"] == "fail" for c in rep["checks"]) else 0
     finally:
         try:
             bridge.m.shutdown()

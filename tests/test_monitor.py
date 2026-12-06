@@ -334,3 +334,211 @@ def test_verify_ledger_command_and_single_instance_lock(tmp_path, capsys):
     a = runner.acquire_lock(tmp_path / "runner_lock.log"); assert a is not None
     assert runner.acquire_lock(tmp_path / "runner_lock.log") is None      # نسخة ثانية على السجل نفسه تُرفض
     a.close(); b = runner.acquire_lock(tmp_path / "runner_lock.log"); assert b is not None; b.close()
+
+
+# ====================================================================== عدّ التسليم الفعلي، الرموز في الحالة، وتعريف واحد للتقارير
+from btcpro import reports
+from btcpro.paper import WAIT
+from btcpro.recommendation import VETO_AR, Recommendation
+
+
+class DeadTG:
+    """عميل حي يفشل كما يفشل العميل الحقيقي: send يعيد False ولا يرفع، والسبب في last_error."""
+    dry = False; last_error = "HTTP 403 Forbidden: bot was blocked by the user"
+    def __init__(self, ok=False, photo_ok=True): self.ok, self.photo_ok, self.texts, self.photos, self.tagger = ok, photo_ok, [], [], None
+    def send(self, text, *a, **k): self.texts.append(text); return self.ok
+    def send_photo(self, path, *a, **k): self.photos.append(path); return self.photo_ok
+    def answer(self, text, ctx): return handle(text, ctx)
+    def poll(self, offset=0, timeout=20): self.clock.wait(timeout); return [], offset
+
+
+def mk_live(tmp, tg, acct=None, start="2026-08-20 17:30"):
+    led = Ledger(tmp / "ledger.db"); con = []; acct = acct or Account()
+    m = Monitor(P110, acct, led, tg, state_path=tmp / "s.json", paper=PaperAccount(led, acct, now=ts(start)), console=con.append)
+    return m, led, con
+
+
+def steps(m, start="2026-08-20 17:30", end="2026-08-20 18:45"):
+    t = ts(start)
+    while t <= ts(end): m.step(t); t += timedelta(minutes=15)
+
+
+def state(tmp): return json.loads((tmp / "s.json").read_text(encoding="utf-8"))
+
+
+def test_failed_delivery_is_counted_as_failed_not_sent_and_announced_once(tmp_path):
+    tg = DeadTG(); m, led, con = mk_live(tmp_path, tg); steps(m)
+    assert m.outcomes[ISSUED] == 1 and len(tg.texts) >= 1 and any("SELL" in x for x in tg.texts)
+    assert m.sent == 0 and m.send_failed == len(tg.texts) and m.delivery_down is True and tg.photos == []
+    assert len(con) == 1 and "تعذر تسليم رسالة إلى Telegram" in con[0] and "403" in con[0]        # إشعار واحد مهما تكرر الفشل
+    rid = led.db.execute("select id from recs").fetchone()[0]
+    sysrows = [dict(r) for r in led.db.execute("select * from decisions where kind='SYSTEM' and outcome='DELIVERY_FAILED'")]
+    assert len(sysrows) == 1 and sysrows[0]["rec_id"] == rid and led.stats()["total"] == 1          # التوصية باقية في السجل ومعلَّمة "لم تُسلَّم"
+    st = state(tmp_path)
+    assert st["telegram"] == {"dry": False, "sent": 0, "failed": m.send_failed, "photo_failed": 0, "delivery_down": True}
+    assert st["connections"]["Telegram"] == "delivery failing"
+    n = m.send_failed; tg.ok = True
+    assert m._say("رسالة بعد العودة") is True and m.sent == 1 and m.send_failed == n and m.delivery_down is False
+    assert len(con) == 2 and "عاد تسليم رسائل Telegram" in con[1] and f"{n} رسالة" in con[1]
+    assert m._say("ثانية") is True and len(con) == 2 and m.sent == 2
+    tg.ok = False
+    assert m._say("أ") is False and m._say("ب") is False and m.send_failed == n + 2 and len(con) == 3   # إشعار واحد لكل انقطاع
+    assert led.verify_chain()["ok"]
+
+
+def test_delivery_accounting_photo_raising_client_and_paused_alerts(tmp_path):
+    tg = DeadTG(ok=True, photo_ok=False); m, led, con = mk_live(tmp_path, tg)
+    assert m.deliver("نص", photo="chart.png") is True and (m.sent, m.send_failed, m.photo_failed) == (1, 0, 1) and con == []
+    assert m.deliver("نص بلا صورة") is True and tg.photos == ["chart.png"] and m.photo_failed == 1
+    class Boom(DeadTG):
+        def send(self, text, *a, **k): raise RuntimeError("boom")
+    (tmp_path / "b").mkdir(); m2, led2, con2 = mk_live(tmp_path / "b", Boom())
+    assert m2.deliver("x") is False and (m2.sent, m2.send_failed) == (0, 1) and len(con2) == 1      # عميل يرفع: فشل تسليم لا خطأ داخلي
+    (tmp_path / "c").mkdir(); dead = DeadTG(); m3, led3, con3 = mk_live(tmp_path / "c", dead); m3.alerts_on = False
+    steps(m3)                                                                                       # التنبيهات موقوفة: لا محاولة ولا "فشل"
+    assert m3.outcomes[ISSUED] == 1 and dead.texts == [] and (m3.sent, m3.send_failed) == (0, 0) and con3 == []
+    assert led3.db.execute("select count(*) from decisions where outcome='DELIVERY_FAILED'").fetchone()[0] == 0
+    assert m3._say("x") is False
+    m4, tg4 = mk(tmp_path, P110); steps(m4)                                                          # dry-run: يُعدّ مرسلًا (مكتوب في outbox)
+    assert m4.sent == len(lines(tmp_path)) >= 1 and m4.send_failed == 0 and state(tmp_path)["connections"]["Telegram"] == "dry-run"
+
+
+def test_runner_retries_report_until_delivered_and_summary_counts_failures(tmp_path):
+    clock = Clock("2026-08-20 19:05"); tg = DeadTG(); tg.clock = clock                               # 23:05 الإمارات، الخميس
+    led = Ledger(tmp_path / "ledger.db")
+    m = Monitor(P110, Account(), led, tg, state_path=tmp_path / "s.json", paper=PaperAccount(led, Account(), now=clock.now()))
+    out = []
+    r = runner.Runner(m, tg, interval=900, state_path=tmp_path / "st.json", now_fn=clock.now, clock=clock, stop=clock, out=out.append)
+    r.step_once()
+    assert any("التقرير اليومي" in x for x in tg.texts) and r.state["last_daily"] is None and r.reports_sent == []
+    assert sum("تعذر تسليم رسالة إلى Telegram" in x for x in out) == 1
+    clock.wait(900); r.step_once()                                                                   # ما زال فاشلًا: يُعاد، ولا إشعار ثانٍ
+    assert r.state["last_daily"] is None and sum("تعذر تسليم" in x for x in out) == 1 and m.sent == 0
+    failed = m.send_failed; assert failed == len(tg.texts) >= 2
+    tg.ok = True; clock.wait(900); r.step_once()
+    assert r.state["last_daily"] == "2026-08-20" and r.reports_sent == ["daily"] and sum("عاد تسليم" in x for x in out) == 1
+    clock.wait(900); r.step_once(); assert r.reports_sent == ["daily"]                               # مرة واحدة بعد الوصول
+    s = r.finish()
+    assert s["telegram"] == {"sent": m.sent, "failed": failed, "photo_failed": 0, "poll_errors": 0} and m.sent >= 1 and s["ledger_ok"]
+
+
+def test_runner_lines_and_summary_carry_veto_codes(tmp_path):
+    r, m, led, out, clock = mk_runner(tmp_path, interval=900, max_steps=4)                           # 17:30 … 18:15
+    s = r.run()
+    cyc = [x for x in s["decision_rows"] if x["kind"] == "CYCLE"]
+    assert [x["veto_codes"] for x in cyc] == [["TREND_DISAGREE"], ["TREND_DISAGREE"], [], ["LOW_CONFLUENCE"]]
+    assert "| [TREND_DISAGREE] اتجاه 4h و1h غير متفقين" in out[0] and "[" not in out[2].split("سجل القرارات")[1]
+    assert s["veto_codes"] == dict(m.veto_counts) == {"TREND_DISAGREE": 2, "LOW_CONFLUENCE": 1}
+    assert s["telegram"]["failed"] == 0 and s["telegram"]["sent"] == m.sent == len(lines(tmp_path))
+
+
+def test_weekly_report_goes_through_send_due_reports_with_fingerprint_once(tmp_path):
+    r, m, led, out, clock = mk_runner(tmp_path, clock=Clock("2026-08-23 18:45"), interval=900)       # الأحد 22:45 الإمارات
+    r.step_once(); assert r.reports_sent == [] and r.state["last_weekly"] is None
+    clock.wait(1200); r.step_once()                                                                  # 23:05
+    assert r.reports_sent == ["daily", "weekly"] and r.state["last_weekly"] == "2026-08-23" == r.state["last_daily"]
+    wk = [x for x in lines(tmp_path) if "التقرير الأسبوعي" in x]
+    assert len(wk) == 1 and "من 2026-08-17 إلى 2026-08-23" in wk[0] and NOTICE in wk[0]
+    assert "سلامة السجل: سليم" in wk[0] and "بصمة الرأس: D" in wk[0] and "الرصيد الورقي" in wk[0]
+    assert reports.weekly_report(led, clock.now()) in wk[0]                                          # النص هو نص reports نفسه
+    assert led.verify_chain(wk[0].split("بصمة الرأس: ")[1].split()[0])["ok"]
+    assert json.loads((tmp_path / "runner_state.json").read_text(encoding="utf-8"))["last_weekly"] == "2026-08-23"
+    clock.wait(900); r.step_once(); led.db.close()
+    r2, m2, led2, *_ = mk_runner(tmp_path, clock=Clock("2026-08-23 19:50")); r2.step_once()           # إعادة تشغيل في الليلة نفسها
+    assert sum("التقرير الأسبوعي" in x for x in lines(tmp_path)) == 1 and r2.reports_sent == []
+    led2.db.close(); r3, m3, *_ = mk_runner(tmp_path, clock=Clock("2026-08-24 19:10")); r3.step_once()   # الاثنين: يومي فقط
+    assert r3.reports_sent == ["daily"] and sum("التقرير الأسبوعي" in x for x in lines(tmp_path)) == 1
+
+
+def closed_trade(led, rid, opened, closed, win=True):
+    """توصية شراء صادرة عبر سجل القرارات ثم مغلقة في وقت محدد: ربح (TP3) أو خسارة (SL)."""
+    r = Recommendation(id=rid, ts=opened, decision="BUY", price=100.0, entry_lo=99, entry_hi=101, sl=95, tps=[105, 110, 115],
+                       lot=0.01, loss_usd=0.05, usd_per_point=0.01, cost_usd=0.0, valid_until=opened + timedelta(hours=1))
+    led.record_decision(opened, decision="BUY", outcome=ISSUED, rec_id=rid, commit=False); led.add(r)
+    led.update(100, 100, opened + timedelta(minutes=5))
+    led.update(116, 100, closed) if win else led.update(100, 94, closed)
+
+
+def test_today_and_week_answers_are_the_report_texts_on_uae_calendar_days(tmp_path):
+    led = Ledger(tmp_path / "ledger.db"); PaperAccount(led, Account(), now=ts("2026-08-13 00:00"))
+    closed_trade(led, "c", ts("2026-08-14 09:00"), ts("2026-08-14 10:00"))               # 14:00 الإمارات يوم 14: خارج أسبوع 15–21
+    closed_trade(led, "d", ts("2026-08-14 20:00"), ts("2026-08-14 21:00"), win=False)    # 01:00 الإمارات يوم 15: داخل الأسبوع
+    closed_trade(led, "a", ts("2026-08-20 18:30"), ts("2026-08-20 19:30"))               # 23:30 الإمارات يوم 20: أمس
+    closed_trade(led, "b", ts("2026-08-20 20:00"), ts("2026-08-20 20:30"))               # 00:30 الإمارات يوم 21: اليوم
+    tg = Telegram(token="", chat_id="", outbox=tmp_path / "o.jsonl")
+    m = Monitor(P110, Account(), led, tg, state_path=tmp_path / "s.json", paper=PaperAccount(led, Account(), now=ts("2026-08-21 05:00")))
+    now = ts("2026-08-21 05:00"); a = Assistant(m, lambda: now)                           # 09:00 الإمارات، الجمعة 21
+    today = handle("نتائج اليوم", a)
+    assert reports.daily_report(led, now) in today and today.startswith("نتائج اليوم (افتراضية)")
+    assert "اليوم: الجمعة 2026-08-21 بتوقيت الإمارات" in today and "الصفقات المغلقة: 1 —" in today      # نافذة 24 ساعة كانت ستعدّ 2
+    assert "الرصيد الورقي" in today and today.count(NOTICE) == 1 and "ليست دليل ربحية" in today
+    week = handle("أعطني نتائج الأسبوع", a)
+    assert reports.weekly_report(led, now) in week and week.startswith("نتائج الأسبوع (افتراضية)")
+    assert "من 2026-08-15 إلى 2026-08-21" in week and "الصفقات المغلقة: 3 —" in week                    # 7 أيام × 24 ساعة كانت ستعدّ 4
+    assert "خاسرة 1" in week and week.count(NOTICE) == 1 and "عينة صغيرة" in week
+    s = reports.period_stats(led, ts("2026-08-20 20:00"), ts("2026-08-21 20:00"))         # يوم الإمارات 21 = [20:00 UTC, 20:00 UTC)
+    assert s["closed"] == 1 and reports.period_stats(led, now - timedelta(hours=24), now)["closed"] == 2
+    assert handle("أعطني نتائج توصيات اليوم", a) == today
+
+
+def test_exported_state_has_mode_codes_rejections_and_ledger_fingerprint(tmp_path):
+    acct = Account(min_lot=1.0, lot_step=1.0)                                             # أقل لوت يتجاوز 1% من 1000: رفضان
+    tg = Telegram(token="", chat_id="", outbox=tmp_path / "o.jsonl"); m, led, con = mk_live(tmp_path, tg, acct); steps(m)
+    st = state(tmp_path)
+    assert st["mode"] == "paper" and NOTICE in st["price_notice"] and st["price_gate"] is None and st["source"] == "synthetic"
+    assert st["outcomes"] == dict(m.outcomes) == {WAIT: 4, REJECTED: 2} == st["outcomes_total"]
+    assert st["veto_codes"] == dict(m.veto_counts) and st["veto_codes"]["RISK_MIN_LOT"] == 2
+    assert st["veto_labels"] == {c: VETO_AR[c] for c in st["veto_codes"]}
+    assert st["strategy"] == {"id": "mtf_confluence_v1", "maturity": "تجريبية — غير مثبتة"}
+    head = led.chain_head()
+    assert st["ledger"] == {"anchor": head["anchor"], "decisions": head["decisions"], "events": head["events"]}
+    assert st["ledger_anchor"] == head["anchor"] and led.verify_chain(st["ledger"]["anchor"])["ok"]
+    assert st["risk"]["halted"] is False and st["risk"]["consecutive_losses"] == 0 and st["balance0"] == 1000.0
+    assert st["telegram"] == {"dry": True, "sent": m.sent, "failed": 0, "photo_failed": 0, "delivery_down": False}
+    rej = st["rejected"]
+    assert len(rej) == 2 and rej[0]["seq"] > rej[1]["seq"] and all(r["outcome"] == REJECTED and r["codes"] == ["RISK_MIN_LOT"] for r in rej)
+    for r in rej:
+        s = r["setup"]
+        assert any("الحد الأدنى للوت" in x for x in r["reasons"]) and s["side"] == "SELL" and s["lot"] == 0.0 and s["min_lot"] == 1.0
+        assert 0 < s["lot_needed"] < 1.0 and s["min_lot_loss_usd"] > s["risk_target_usd"] == 10.0 and len(s["tps"]) == 3
+    assert st["decision"]["decision"] == "WAIT" and st["decision"]["veto_codes"] and "candidate" in st["decision"]
+    led.db.close()
+    led2 = Ledger(tmp_path / "ledger.db")                                                 # جلسة جديدة: عدّاد الجلسة يبدأ من صفر، وإجمالي السجل يبقى
+    m2 = Monitor(P110, acct, led2, tg, state_path=tmp_path / "s.json", paper=PaperAccount(led2, acct, now=ts("2026-08-20 19:00")))
+    m2.step(ts("2026-08-20 19:00")); st2 = state(tmp_path)
+    assert sum(st2["outcomes"].values()) == 1 and st2["outcomes_total"][REJECTED] == 2 and sum(st2["outcomes_total"].values()) == 7
+    assert len(st2["rejected"]) == 2 and st2["ledger"]["decisions"] > st["ledger"]["decisions"]
+
+
+def test_price_gate_block_is_coded_and_keeps_the_candidate(tmp_path):
+    m, led, row = gated(tmp_path, FakeExness(age=95.0))                                   # تيك Exness عمره 95 ثانية: البوابة تحجب
+    assert row["outcome"] == PRICE_GATE and row["rejected"] == 1 and json.loads(row["vetoes"])
+    assert json.loads(row["extra"])["veto_codes"] == ["PRICE_GATE"] * len(json.loads(row["vetoes"]))
+    rec = m.last_rec
+    assert rec.decision == "WAIT" and set(rec.veto_codes) == {"PRICE_GATE"} and rec.candidate["refused_by"] == ["PRICE_GATE"]
+    assert rec.candidate["side"] == "SELL" and rec.candidate["hypothetical"] is True and m.veto_counts["PRICE_GATE"] == 1
+    st = state(tmp_path); assert st["price_gate"]["ok"] is False and st["rejected"][0]["codes"] == ["PRICE_GATE"]
+
+
+class Frozen:
+    """مزوّد ثابت للاختبار: يعيد شموع لحظة معروفة مهما كانت ساعة الجهاز."""
+    name = "synthetic"
+    def frames(self, now): return P110.frames(pd.Timestamp("2026-08-20 17:30", tz="UTC"))
+    def last_price(self, now): return P110.last_price(ts("2026-08-20 17:30"))
+
+
+def test_data_dir_option_keeps_all_runtime_files_in_one_folder(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(runner, "build_source", lambda source, **kw: (Frozen(), Account(), None, None))
+    monkeypatch.setattr(runner.signal, "signal", lambda *a, **k: None)                    # لا نغيّر معالجات إشارات pytest
+    d = tmp_path / "run"
+    assert runner.main(["--source", "binance", "--once", "--dry-telegram", "--data-dir", str(d), "--paper-balance", "1000"]) == 0
+    out = capsys.readouterr().out
+    for name in ("ledger.db", "runner_state.json", "outbox.jsonl", "state.json", "dashboard.html", "runner_lock.log"):
+        assert (d / name).exists(), name
+    assert "رموز الفيتو في هذه الجلسة" in out and "رسائل Telegram: وصلت 2 (محاكاة: كُتبت في outbox) | لم تصل 0" in out
+    assert "سلامة السجل: سليم" in out and "الرصيد الورقي: بداية 1,000.00$" in out and str(d / "outbox.jsonl") in out
+    box = [json.loads(l)["text"] for l in (d / "outbox.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert "بدأ المراقب" in box[0] and "توقف المراقب" in box[-1] and all(NOTICE in x for x in box)
+    st = json.loads((d / "state.json").read_text(encoding="utf-8")); html = (d / "dashboard.html").read_text(encoding="utf-8")
+    assert st["mode"] == "paper" and st["decision"]["veto_codes"] and 'dir="rtl"' in html
+    assert runner.main(["--verify-ledger", "--data-dir", str(d)]) == 0 and "سليم" in capsys.readouterr().out

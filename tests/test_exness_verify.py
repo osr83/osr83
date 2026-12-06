@@ -294,6 +294,21 @@ def test_unsupported_currency_and_calculator_mismatch_are_warned_and_apply_is_re
     assert abs(r2.spec["usd_terms"]["contract_size_usd"] - 0.1) < 1e-9 and any(d["field"].startswith("contract_size") for d in r2.spec["config_diffs"])
 
 
+def test_share_file_has_no_local_path_and_no_trade_server_while_the_local_report_keeps_them(tmp_path, capsys, monkeypatch):
+    r = run(tmp_path, capsys, monkeypatch)
+    share_txt = r.files["exness_share.json"]
+    assert str(tmp_path) not in share_txt and "Exness-MT5Trial9" not in share_txt and "server" not in r.share["account"]
+    assert r.share["reconciliation"]["csv"] == "price_diff.csv" and r.share["reconciliation"]["compared"] == 3   # اسم الملف فقط
+    assert ev.SERVER_MASK in check(r.share, "الاتصال بالوسيط")["detail"]
+    assert r.spec["account"]["server"] == "Exness-MT5Trial9" and "الخادم: Exness-MT5Trial9" in r.files["exness_verify.log"]   # محليًا فقط
+
+
+def test_apply_writes_nothing_from_a_session_that_is_not_confirmed_read_only(tmp_path, capsys, monkeypatch):
+    r = run(tmp_path, capsys, monkeypatch, term=FakeTerminal(trade_allowed=True), argv=("--samples", "1", "--apply"))
+    assert r.code == 1 and "لم يُكتب الإعداد: هذه الجلسة تسمح بالتداول" in r.out and "كُتبت المواصفات الفعلية" not in r.out
+    assert load_account(r.cfg) == Account() and set(r.term.calls) <= ALLOWED
+
+
 def test_apply_is_opt_in(tmp_path, capsys, monkeypatch):
     r = run(tmp_path, capsys, monkeypatch)
     assert load_account(r.cfg) == Account() and "--apply" in check(r.spec, "مطابقة الإعداد الحالي")["detail"].replace("\u200e", "")

@@ -2,7 +2,12 @@
 
 - المصدر: جدولا recs وevents كما ينشئهما btcpro/ledger.py. أي جداول أو أعمدة إضافية لاحقة تُتجاهل بأمان.
 - جدول decisions اختياري: إن وُجد تُعدّ منه "الفرص المرفوضة" بقراءة متسامحة للأعمدة (انظر _rejections).
+  أسباب الرفض تُجمع برموز الفيتو الثابتة (extra.veto_codes) حين توجد، وبنص السبب في الصفوف القديمة فقط.
+- تعريف واحد للفترات: daily_report (يوم إماراتي تقويمي) وweekly_report (آخر 7 أيام إماراتية). مساعد Telegram
+  يجيب عن "نتائج اليوم/الأسبوع" بالدالتين نفسيهما (btcpro.monitor.Assistant.stats).
 - الأيام بتوقيت الإمارات (UTC+4)؛ الطوابع في القاعدة UTC.
+- كل صفقة مغلقة تظهر في تقرير يومي واحد لليوم الذي أُغلقت فيه: التقرير يُرسل 23:00، وإن سُجّل شيء بين 23:00 ونهاية
+  اليوم يُرسل بعد منتصف الليل "تحديث ختامي" بأرقام اليوم كاملة. تقرير أسبوعي فات موعده (المراقب متوقف) يُرسل متأخرًا.
 - كل الأرقام افتراضية/تجريبية: يحسبها السجل آليًا من الأسعار، وليست كشف حساب من الوسيط ولا دليل ربحية.
 """
 from __future__ import annotations
@@ -11,6 +16,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from . import UAE_OFFSET_HOURS
+from .recommendation import VETO_AR
 
 UAE = timezone(timedelta(hours=UAE_OFFSET_HOURS))
 REPORT_STATE = Path(__file__).resolve().parent.parent / "data" / "report_state.json"   # تواريخ آخر إرسال (مستثنى من git)
@@ -21,6 +27,11 @@ SMALL_SAMPLE = 30
 _SIDE = {"BUY": "شراء", "SELL": "بيع"}
 _STATUS = {"PENDING": "بانتظار الدخول", "ACTIVE": "مفعّلة", "TP1": "بلغت الهدف 1", "TP2": "بلغت الهدف 2"}
 _DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+LATE_NOTE = "⏰ تقرير متأخر: المراقب كان متوقفًا وقت التقرير اليومي."
+LATE_WEEKLY_NOTE = "⏰ تقرير أسبوعي متأخر: المراقب كان متوقفًا وقت التقرير الأسبوعي."
+FINAL_NOTE = ("🔁 تحديث ختامي للتقرير اليومي: سُجّلت أحداث بعد إرسال التقرير وقبل نهاية اليوم. "
+              "الأرقام أدناه هي أرقام اليوم كاملة وتحل محل التقرير السابق.")
+MAX_WEEKLY_DAYS = 35                                     # أقصى فترة يغطيها تقرير أسبوعي متأخر بعد توقف طويل
 _REJECT_WORDS = {"WAIT", "REJECT", "REJECTED", "VETO", "VETOED", "SKIP", "SKIPPED", "NO_TRADE", "NOTRADE", "HOLD", "BLOCKED"}
 
 
@@ -94,6 +105,24 @@ def should_send_weekly(now_utc: datetime, last_sent_date, weekday: int = 6, hour
     return local.weekday() == weekday and should_send_daily(now_utc, last_sent_date, hour_uae)
 
 
+def due_weekly(now_utc: datetime, last_weekly, weekday: int = 6, hour_uae: int = 23, last_daily=None) -> date | None:
+    """تاريخ آخر موعد أسبوعي مضى (يوم weekday عند hour_uae بتوقيت الإمارات) إن لم يُرسل تقريره بعد، وإلا None.
+    - في الموعد نفسه: كما should_send_weekly.
+    - بعد الموعد (المراقب كان متوقفًا): يُستحق متأخرًا إذا كان آخر أسبوعي أقدم من ذلك الموعد، أو لم يُرسل أسبوعي قط
+      لكن يوميًا أُرسل في ذلك الموعد أو قبله (دليل أن المراقب كان يعمل قبله). أول تشغيل بلا أي حالة لا يرسل متأخرًا."""
+    local = _utc(now_utc).astimezone(UAE)
+    slot = local.date() - timedelta(days=(local.weekday() - weekday) % 7)
+    if slot == local.date() and local.hour < hour_uae:
+        slot -= timedelta(days=7)
+    last = _as_date(last_weekly)
+    if last is not None:
+        return slot if last < slot else None
+    if slot == local.date():
+        return slot
+    seen = _as_date(last_daily)
+    return slot if seen is not None and seen <= slot else None
+
+
 # ------------------------------------------------------------------ القراءة فقط
 def open_readonly(path: str | Path) -> sqlite3.Connection:
     """اتصال SQLite بوضع mode=ro: أي محاولة كتابة تفشل، والملف لا يُنشأ إن لم يوجد."""
@@ -164,11 +193,24 @@ def _reasons(v) -> list:
     return [re.split(r":\s|\s\(", str(x).strip(), maxsplit=1)[0].strip()[:60] for x in items if str(x).strip()]
 
 
-def _rejections(rows: list | None, start: datetime, end: datetime) -> dict | None:
+def _codes(v) -> list:
+    """رموز الفيتو من عمود extra (JSON فيه veto_codes) إن وُجدت. بلا تكرار داخل الصف الواحد."""
+    if not isinstance(v, str) or "veto_codes" not in v:
+        return []
+    try:
+        j = json.loads(v)
+    except ValueError:
+        return []
+    got = j.get("veto_codes") if isinstance(j, dict) else None
+    return list(dict.fromkeys(str(c) for c in got if c)) if isinstance(got, list) else []
+
+
+def _rejections(rows: list | None, start: datetime, end: datetime, codes_out: dict | None = None) -> dict | None:
     """قراءة متسامحة لجدول decisions الاختياري (مخططه غير معروف هنا):
     عمود الوقت: ts/time/timestamp/created_ts/created_at/decided_at. المرفوض: rejected=1، أو accepted/sent/issued=0،
     أو قيمة decision/action/verdict/outcome/status/result ضمن WAIT/REJECT/VETO/SKIP/NO_TRADE/HOLD/BLOCKED.
-    السبب: reason/reasons/vetoes/veto/why/note/notes (نص أو قائمة JSON)."""
+    السبب: reason/reasons/vetoes/veto/why/note/notes (نص أو قائمة JSON).
+    codes_out: قاموس اختياري يُملأ بعدد المرفوضات لكل رمز فيتو (من extra.veto_codes) للصفوف التي تحمل رموزًا."""
     if rows is None:
         return None
     if not rows:
@@ -178,9 +220,10 @@ def _rejections(rows: list | None, start: datetime, end: datetime) -> dict | Non
     rej_col = _first(rows[0], ("rejected", "is_rejected", "vetoed"))
     acc_col = _first(rows[0], ("accepted", "sent", "issued"))
     why_col = _first(rows[0], ("reason", "reasons", "vetoes", "veto", "why", "note", "notes"))
+    code_col = _first(rows[0], ("extra",))
     if ts_col is None or (dec_col is None and rej_col is None and acc_col is None):
         return {"count": None, "reasons": [], "note": "جدول القرارات موجود لكن أعمدته غير معروفة لهذا التقرير."}
-    n, why = 0, Counter()
+    n, why, by_code = 0, Counter(), Counter()
     for r in rows:
         t = _dt(r.get(ts_col))
         if t is None or not (start <= t < end):
@@ -193,8 +236,15 @@ def _rejections(rows: list | None, start: datetime, end: datetime) -> dict | Non
             rejected = str(r.get(dec_col) or "").strip().upper() in _REJECT_WORDS
         if rejected:
             n += 1
-            for x in (_reasons(r.get(why_col)) if why_col else []):
-                why[x] += 1
+            cs = _codes(r.get(code_col)) if code_col else []
+            if cs:                                       # صف يحمل رموزًا: التجميع بالرمز الثابت، والعرض بوصفه العربي
+                for c in cs:
+                    why[VETO_AR.get(c, c)] += 1; by_code[c] += 1
+            else:                                        # صف قديم بلا رموز: التجميع بمطلع النص (للعرض فقط)
+                for x in (_reasons(r.get(why_col)) if why_col else []):
+                    why[x] += 1
+    if codes_out is not None:
+        codes_out.update(by_code)
     return {"count": n, "reasons": why.most_common(3), "note": ""}
 
 
@@ -216,7 +266,7 @@ def summarize(data: dict, start_utc: datetime, end_utc: datetime) -> dict:
     rs = [_num(r.get("r_mult")) for r in closed if r.get("r_mult") is not None]
     n = len(closed)
     ev = Counter(str(e.get("type") or "").upper() for e in (data.get("events") or []) if inside(_dt(e.get("ts"))))
-    by_day = {}
+    by_day, rej_codes = {}, {}
     for r, p in zip(closed, pnl):
         d = _dt(r.get("closed_ts")).astimezone(UAE).date()
         c = by_day.setdefault(d, [0, 0.0]); c[0] += 1; c[1] += p
@@ -235,7 +285,8 @@ def summarize(data: dict, start_utc: datetime, end_utc: datetime) -> dict:
         "open": [r for r in recs if status(r) in OPEN_STATUSES],
         "real_flagged": sum(str(r.get("kind") or "").lower() == "real" for r in issued + closed),
         "by_day": dict(sorted(by_day.items())),
-        "rejected": _rejections(data.get("decisions"), start, end),
+        "rejected": _rejections(data.get("decisions"), start, end, rej_codes),
+        "rejected_codes": rej_codes,                     # {رمز الفيتو: عدد الفرص المرفوضة به} للصفوف التي تحمل رموزًا
     }
 
 
@@ -302,10 +353,10 @@ def daily_report(src, now_utc: datetime | None = None, day: date | None = None) 
     return "\n".join(_head("التقرير اليومي", when, now) + _body(s, "اليوم"))
 
 
-def weekly_report(src, now_utc: datetime | None = None, days: int = 7) -> str:
-    """آخر days أيام إماراتية منتهية باليوم الحالي (شاملًا إياه)."""
+def weekly_report(src, now_utc: datetime | None = None, days: int = 7, last_day: date | None = None) -> str:
+    """آخر days أيام إماراتية منتهية باليوم الحالي (شاملًا إياه)، أو باليوم last_day لتقرير متأخر عن أسبوع فات."""
     now = _utc(now_utc or datetime.now(timezone.utc))
-    last = uae_date(now)
+    last = last_day or uae_date(now)
     first = last - timedelta(days=days - 1)
     start, end = _day_bounds(first)[0], _day_bounds(last)[1]
     s = summarize(load(src), start, end)
@@ -335,22 +386,60 @@ def _write_state(path, st: dict) -> None:
     os.replace(tmp, p)
 
 
+def _late_activity(src, day: date, hour_uae: int) -> bool:
+    """هل سُجّل شيء في اليوم الإماراتي `day` بعد موعد تقريره (hour_uae) وقبل نهايته؟ (إصدار، دخول، هدف، إلغاء، إغلاق)."""
+    start, end = _day_bounds(day)
+    s = summarize(load(src), start + timedelta(hours=hour_uae), end)
+    return bool(s["issued"] or s["entries"] or s["tp1"] or s["tp2"] or s["expired"] or s["cancelled"] or s["closed"])
+
+
 def send_due_reports(src, send, now_utc: datetime | None = None, state_path: str | Path = REPORT_STATE,
-                     hour_uae: int = 23, weekly_weekday: int = 6) -> list:
-    """يستدعيه المشغّل في كل دورة: يرسل التقرير اليومي (وتقرير أمس إن فات) والأسبوعي عند استحقاقهما مرة واحدة،
-    ويحفظ تاريخ آخر إرسال في state_path كي لا يتكرر بعد إعادة التشغيل. send(text) -> bool (مثل Telegram.send).
-    إن فشل الإرسال لا يُعلَّم التقرير مرسلًا فيُعاد في الدورة التالية. يعيد قائمة ما أُرسل: "daily" و/أو "weekly"."""
+                     hour_uae: int = 23, weekly_weekday: int = 6, *, state: dict | None = None,
+                     keys: tuple = ("daily", "weekly"), footer=None) -> list:
+    """يستدعيه المشغّل في كل دورة: يرسل التقرير اليومي (وتقرير أمس إن فات، موسومًا "متأخر") والأسبوعي عند استحقاقهما
+    مرة واحدة، ويحفظ تاريخ آخر إرسال كي لا يتكرر بعد إعادة التشغيل. send(text) -> bool (مثل Telegram.send).
+    إن فشل الإرسال لا يُعلَّم التقرير مرسلًا فيُعاد في الدورة التالية. يعيد قائمة ما أُرسل: "daily" و/أو "weekly"
+    (و"daily_final" للتحديث الختامي).
+    - التحديث الختامي: التقرير اليومي يُرسل عند hour_uae واليوم لم ينته. بعد نهاية اليوم، إن سُجّل فيه شيء بعد موعد
+      التقرير (صفقة أُغلقت في آخر ساعة مثلًا) يُرسل تقرير اليوم نفسه مرة ثانية بأرقامه الكاملة، فلا تبقى صفقة مغلقة
+      خارج كل التقارير اليومية. يُحفظ تاريخ آخر يوم خُتم في المفتاح "<daily>_final".
+    - الأسبوعي المتأخر: إن فات موعده والمراقب متوقف يُرسل عند أول دورة بعد العودة، ويغطي الأسبوع الفائت (وما قبله
+      منذ آخر تقرير أسبوعي، حتى MAX_WEEKLY_DAYS يومًا).
+    - state: قاموس حالة يملكه المستدعي (scripts/run.py يحفظه في runner_state.json). إن مُرِّر يُحدَّث في مكانه
+      ولا يُقرأ state_path ولا يُكتب؛ الحفظ على المستدعي. keys: اسما مفتاحي آخر يومي وآخر أسبوعي فيه.
+    - footer(kind) -> نص يُلحق بكل تقرير (kind = "daily" أو "weekly"). المشغّل يلحق به سلامة السجل وبصمة الرأس،
+      لأن هذا الملف يقرأ فقط ولا يملك كائن السجل."""
     now = _utc(now_utc or datetime.now(timezone.utc))
-    st, sent = _read_state(state_path), []
+    own = state is None
+    st = _read_state(state_path) if own else state
+    k_daily, k_weekly = keys
+    k_final = f"{k_daily}_final"
+    foot = lambda kind: str(footer(kind) or "") if footer is not None else ""
+    sent, dirty = [], False
     try:
-        day = due_daily(now, st.get("daily"), hour_uae)
-        if day is not None and send(daily_report(src, now, day=day)):
-            st["daily"] = day.isoformat(); sent.append("daily")
-        if should_send_weekly(now, st.get("weekly"), weekly_weekday, hour_uae) and send(weekly_report(src, now)):
-            st["weekly"] = uae_date(now).isoformat(); sent.append("weekly")
+        prev_daily = _as_date(st.get(k_daily))                   # آخر يوم أُرسل تقريره قبل هذه الدورة
+        if prev_daily is not None and _as_date(st.get(k_final)) != prev_daily and now >= _day_bounds(prev_daily)[1]:
+            if not _late_activity(src, prev_daily, hour_uae):
+                st[k_final] = prev_daily.isoformat(); dirty = True
+            elif send(FINAL_NOTE + "\n\n" + daily_report(src, now, day=prev_daily) + foot("daily")):
+                st[k_final] = prev_daily.isoformat(); sent.append("daily_final")
+        day = due_daily(now, st.get(k_daily), hour_uae)
+        if day is not None:
+            is_late = day != uae_date(now)
+            if send((LATE_NOTE + "\n\n" if is_late else "") + daily_report(src, now, day=day) + foot("daily")):
+                st[k_daily] = day.isoformat(); sent.append("daily")
+                if is_late: st[k_final] = day.isoformat()         # تقرير أُرسل بعد نهاية يومه: أرقامه كاملة أصلًا
+        slot = due_weekly(now, st.get(k_weekly), weekly_weekday, hour_uae, prev_daily)
+        if slot is not None:
+            last_w = _as_date(st.get(k_weekly))
+            days = min(max((slot - last_w).days, 7), MAX_WEEKLY_DAYS) if last_w is not None else 7
+            late_w = slot != uae_date(now)
+            text = (LATE_WEEKLY_NOTE + "\n\n" if late_w else "") + weekly_report(src, now, days=days, last_day=slot)
+            if send(text + foot("weekly")):
+                st[k_weekly] = slot.isoformat(); sent.append("weekly")
     except (OSError, sqlite3.Error) as e:              # سجل غير موجود/مقفل: لا يوقف المشغّل
         log.warning("report skipped: %s: %s", type(e).__name__, e)
-    if sent:
+    if (sent or dirty) and own:
         try:
             _write_state(state_path, st)
         except OSError as e:

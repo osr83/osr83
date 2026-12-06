@@ -4,6 +4,9 @@
   python scripts/telegram_setup.py --check    # فحص ما هو محفوظ: getMe ثم رسالة اختبار
   python scripts/telegram_setup.py --forget   # حذف الأسرار المحلية (بعد إبطال الرمز في BotFather)
 
+مكان الحفظ: حلقة مفاتيح النظام (keyring). على Windows هي شرط: بلا keyring يتوقف الإعداد قبل طلب الرمز
+(pip install keyring)، إلا إن اخترت ‎--backend dotenv‎ عن علم (ملف نصي). على Linux/macOS بلا keyring: ملف ‎.env‎ بصلاحية 0600.
+
 الرمز لا يُقبل كوسيط سطر أوامر أبدًا (يبقى في سجل الطرفية وقائمة العمليات)؛ يُدخل فقط عبر السؤال المخفي.
 الخطوات بالتفصيل وما يجب أن تراه في كل خطوة: docs/TELEGRAM_AR.md
 """
@@ -14,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from btcpro import secrets_store as store
-from btcpro.telegram_bot import OUTBOX, Telegram, TelegramError
+from btcpro.telegram_bot import OUTBOX, Telegram, TelegramError, api_base_notice
 
 TOKEN_RX = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
 START_RX = re.compile(r"^/start(?:@\w+)?\s+(\S+)\s*$")
@@ -114,6 +117,9 @@ def do_check(args, out, outbox, sleep) -> int:
     out("أماكن القيم المحفوظة (بلا عرض أي قيمة):")
     for line in _where_lines(args.env_file):
         out(line)
+    notice = api_base_notice()
+    if notice:
+        out("⚠ " + notice)
     cfg = store.load(args.env_file)
     if not cfg.get(store.TOKEN) or not cfg.get(store.CHAT_ID):
         out("✗ لا يوجد إعداد كامل. شغّل: python scripts/telegram_setup.py")
@@ -146,6 +152,16 @@ def do_forget(args, out) -> int:
 def do_setup(args, out, getpass_fn, outbox, sleep, clock) -> int:
     out("إعداد Telegram — BTC INTELLIGENCE PRO (تحليل فقط؛ لا تنفيذ صفقات).")
     out("الرمز يُحفظ على هذا الجهاز فقط. لا ترسله في أي محادثة ولا تلصقه في أي ملف آخر.")
+    blocked = store.backend_error(args.backend)                   # قبل طلب الرمز: لا يُكتب رمز في ملف نصي على Windows بلا طلب صريح
+    if blocked:
+        out("✗ " + blocked)
+        out("  لم يُطلب الرمز ولم يُحفظ شيء.")
+        return 2
+    if args.backend == "dotenv" and store.IS_WINDOWS:
+        out("⚠ اخترت ‎--backend dotenv‎: الرمز سيُكتب نصًّا صريحًا في ملف ‎.env‎. على Windows لا حماية له إلا صلاحيات المجلد.")
+    notice = api_base_notice()
+    if notice:
+        out("⚠ " + notice)
     if any(store.where(args.env_file).values()):
         out("يوجد إعداد سابق؛ إكمال هذه الخطوات سيستبدله:")
         for line in _where_lines(args.env_file):
@@ -209,7 +225,9 @@ def main(argv=None, *, getpass_fn=None, out=None, outbox: Path | None = None, sl
     ap.add_argument("--forget", action="store_true", help="حذف الأسرار المحلية")
     ap.add_argument("--timeout", type=float, default=300, help="مهلة انتظار رمز الربط بالثواني (الافتراضي 300)")
     ap.add_argument("--env-file", default=None, help="مسار ملف ‎.env‎ (الافتراضي: جذر المشروع)")
-    ap.add_argument("--backend", choices=["auto", "keyring", "dotenv"], default="auto", help="مكان الحفظ (الافتراضي auto)")
+    ap.add_argument("--backend", choices=["auto", "keyring", "dotenv"], default="auto",
+                    help="مكان الحفظ. auto: حلقة مفاتيح النظام؛ وعلى Linux/macOS بلا keyring ملف ‎.env‎ بصلاحية 0600؛ "
+                         "وعلى Windows بلا keyring يتوقف قبل طلب الرمز. dotenv: ملف نصي عن علم")
     args = ap.parse_args(argv)
     if out is None:
         for stream in (sys.stdout, sys.stderr):                    # طرفية Windows قد لا تكون UTF-8

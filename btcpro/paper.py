@@ -23,9 +23,8 @@ ISSUED, WAIT, REJECTED, PRICE_GATE = "ISSUED", "WAIT", "REJECTED", "PRICE_GATE"
 SUPPRESSED_OPEN, SUPPRESSED_COOLDOWN = "SUPPRESSED_OPEN", "SUPPRESSED_COOLDOWN"
 PAPER_START, HALT_ACK = "PAPER_START", "RISK_HALT_ACK"
 
-# فيتوهات يعود بها المحرك قبل أن يبني إعداد صفقة (لا اتجاه أو لا توافق): لا حاجة لفحص "الإعداد المرفوض" معها.
-# المطابقة نصية على رسائل btcpro/engine.py؛ إن تغيّر نص هناك فالأسوأ فحص إضافي لا نتيجة خاطئة.
-_NO_SETUP_MARKERS = ("غير كافية", "قديمة", "غير متفقين", "الاتجاه اليومي يعاكس", "إرهاق", "توافق الإشارات غير كافٍ")
+# "هل وُجد إعداد ثم رُفض؟" يُحسم من بنية نتيجة المحرك (Recommendation.candidate ورموز veto_codes)،
+# لا من مطابقة النص العربي. النص للعرض فقط.
 
 
 # ------------------------------------------------------------------ سجل الاعتماد
@@ -59,25 +58,41 @@ def stamp(rec: Recommendation, strategy_id: str = DEFAULT_STRATEGY_ID, registry_
 
 
 # ------------------------------------------------------------------ إعداد الصفقة (الصادر والمرفوض)
+def worst_fill(side: str, entry_lo: float, entry_hi: float) -> float:
+    """أسوأ سعر دخول داخل منطقة الدخول المعلنة: أعلاها للشراء وأدناها للبيع. عليه تُحسب المخاطرة واللوت والخسارة،
+    لأن المتابعة الورقية تفعّل الدخول عنده (btcpro/ledger.py)."""
+    return entry_hi if side == "BUY" else entry_lo
+
+
 def setup_of(rec: Recommendation) -> dict | None:
-    """ملخص إعداد صفقة من توصية BUY/SELL. None لنتيجة WAIT."""
+    """ملخص إعداد صفقة من توصية BUY/SELL. None لنتيجة WAIT. stop_dist = مسافة الوقف من أسوأ طرف في منطقة الدخول."""
     if rec.decision not in ("BUY", "SELL"):
         return None
     px = (rec.entry_lo + rec.entry_hi) / 2
-    return {"side": rec.decision, "px": px, "entry_lo": rec.entry_lo, "entry_hi": rec.entry_hi, "sl": rec.sl,
-            "tps": list(rec.tps), "stop_dist": abs(px - rec.sl), "score": rec.score, "quality": rec.quality,
+    fill = worst_fill(rec.decision, rec.entry_lo, rec.entry_hi)
+    return {"side": rec.decision, "px": px, "fill_px": fill, "entry_lo": rec.entry_lo, "entry_hi": rec.entry_hi, "sl": rec.sl,
+            "tps": list(rec.tps), "stop_dist": abs(fill - rec.sl), "score": rec.score, "quality": rec.quality,
             "lot": rec.lot, "loss_usd": rec.loss_usd, "valid_until": rec.valid_until.isoformat() if rec.valid_until else None}
 
 
-def would_be_setup(frames: dict, acct: Account, now: datetime, price: float, rec: Recommendation, *,
-                   risk_pct: float | None = None, analyze_fn=None) -> dict | None:
-    """الإعداد الذي كان سيصدر لولا فيتو المخاطر/الأخبار/الحواجز. None إذا لم يوجد إعداد أصلًا.
-    الطريقة بنيوية: يُعاد تشغيل المحرك نفسه بحساب "متساهل" (رصيد ضخم، بلا سبريد ولا حد أدنى للوت، بلا حواجز ولا أخبار).
-    إن أخرج BUY/SELL فالإعداد الفني موجود والفيتوهات الأصلية هي سبب رفضه."""
-    if rec.decision != "WAIT":
-        return setup_of(rec)
-    if not rec.vetoes or all(any(m in v for m in _NO_SETUP_MARKERS) for v in rec.vetoes):
+def candidate_setup(rec: Recommendation) -> dict | None:
+    """الإعداد المرفوض كما بناه المحرك في المرور نفسه (rec.candidate) بمفاتيح setup_of نفسها مع حقول المخاطر.
+    None إذا لم يوجد إعداد (رموز الرفض كلها من نوع "لا إعداد") أو كانت النتيجة توصية صادرة."""
+    c = rec.candidate if rec.decision == "WAIT" else None
+    if not isinstance(c, dict):
         return None
+    s = {k: c.get(k) for k in ("side", "px", "fill_px", "entry_lo", "entry_hi", "sl", "stop_dist", "score", "quality")}
+    s.update(tps=list(c.get("tps") or []), lot=c.get("lot") or 0.0, loss_usd=c.get("loss_usd"), valid_until=c.get("valid_until"),
+             hypothetical=True, risk_target_usd=c.get("risk_target_usd"), lot_needed=c.get("lot_needed"),
+             min_lot=c.get("min_lot"), min_lot_loss_usd=c.get("min_lot_loss_usd"), min_lot_risk_pct=c.get("min_lot_risk_pct"),
+             refused_by=list(c.get("refused_by") or dict.fromkeys(rec.veto_codes)))
+    return s
+
+
+def probe_setup(frames: dict, acct: Account, now: datetime, price: float, rec: Recommendation, *,
+                risk_pct: float | None = None, analyze_fn=None) -> dict | None:
+    """الطريقة القديمة (للتوصيات التي لا تحمل رموزًا، وللمقارنة في الاختبارات): يُعاد تشغيل المحرك بحساب "متساهل"
+    (رصيد ضخم، بلا سبريد ولا حد أدنى للوت، بلا حواجز ولا أخبار). إن أخرج BUY/SELL فالإعداد الفني موجود."""
     if analyze_fn is None:
         from .engine import analyze as analyze_fn
     probe_acct = acct.with_(balance=1e15, leverage=10 ** 6, min_lot=1e-8, lot_step=1e-8, max_lot=1e15, spread=0.0,
@@ -89,12 +104,26 @@ def would_be_setup(frames: dict, acct: Account, now: datetime, price: float, rec
     s = setup_of(p)
     if s is None:
         return None
-    sz = lot_size(acct, s["px"], s["sl"], risk_pct) if acct.balance > 0 else None      # حكم إدارة المخاطر على الحساب الفعلي
+    sz = lot_size(acct, s["fill_px"], s["sl"], risk_pct) if acct.balance > 0 else None   # حكم إدارة المخاطر على الحساب الفعلي
     s.update(lot=sz.lot if sz and sz.ok else 0.0, loss_usd=None, valid_until=None, hypothetical=True,
              risk_target_usd=sz.risk_usd_target if sz else None,
              min_lot_loss_usd=(acct.min_lot * (s["stop_dist"] + acct.spread) * acct.contract_size
                                + acct.min_lot * acct.commission_per_lot))
     return s
+
+
+def would_be_setup(frames: dict, acct: Account, now: datetime, price: float, rec: Recommendation, *,
+                   risk_pct: float | None = None, analyze_fn=None) -> dict | None:
+    """الإعداد الذي كان سيصدر لولا فيتو المخاطر/الأخبار/الحواجز/السبريد. None إذا لم يوجد إعداد أصلًا.
+    المحرك يبني الإعداد المرشح في المرور نفسه (rec.candidate)، فلا مطابقة نصية ولا تشغيل ثانٍ.
+    توصية بلا رموز (كائن قديم يحمل نصًا فقط) تُفحص بالطريقة القديمة probe_setup، بلا مطابقة نصية أيضًا."""
+    if rec.decision != "WAIT":
+        return setup_of(rec)
+    if rec.candidate is not None:
+        return candidate_setup(rec)
+    if rec.veto_codes or not rec.vetoes:
+        return None                                       # المحرك حكم بالرموز: لا إعداد
+    return probe_setup(frames, acct, now, price, rec, risk_pct=risk_pct, analyze_fn=analyze_fn)
 
 
 # ------------------------------------------------------------------ الحساب الورقي
@@ -136,7 +165,10 @@ class PaperAccount:
         return seq, True
 
     def restore(self) -> None:
-        """يعيد بناء الحواجز من الصفقات المغلقة في الفترة الحالية (بترتيب إغلاقها) ومن إقرارات التوقف."""
+        """يعيد بناء الحواجز من الصفقات المغلقة في الفترة الحالية (بترتيب إغلاقها) ومن إقرارات التوقف.
+        "في الفترة الحالية" = صدرت بعد بداية الفترة (فترة الإصدار). صفقة صدرت في فترة سابقة وأُغلقت بعد إعادة الضبط
+        تبقى في السجل والتقارير ولا تدخل رصيد الفترة الجديدة ولا حواجزها، هنا وفي التشغيل الحي (Monitor._on_event).
+        يوم الخسارة اليومية = يوم إغلاق الصفقة بتوقيت UTC، هنا وفي التشغيل الحي."""
         g = self.guard = RiskGuard(self.base)
         items = []
         for r in self.led.db.execute(
@@ -150,7 +182,7 @@ class PaperAccount:
             if is_ack:
                 g.consec_losses = 0
             else:
-                g.record(pnl, when.strftime("%Y-%m-%d"))
+                g.record(pnl, when.astimezone(timezone.utc).strftime("%Y-%m-%d"))
 
     @property
     def equity(self) -> float:

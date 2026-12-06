@@ -1,0 +1,2308 @@
+{
+ "made_before_tv_call": true,
+ "written_utc": "2026-12-06T00:12:20Z",
+ "what": "emulate_tv_v2 prediction for the FIXED script pine/btcpro_strategy_lab.pine v2.0, written BEFORE any TradingView backtest of that script. Only mode 5 is to be run on TradingView (one call).",
+ "purpose": "parity check of the test instrument (fixed Pine script v2.0), not a hypothesis test and not a candidate. The period is VAL, already explored by Phase 2 and by the forensics.",
+ "script": {
+  "file": "pine/btcpro_strategy_lab.pine",
+  "version": "2.0",
+  "sha256": "cbbe2d10f193c0b7f37f85f376406ac94933d8e77ca8ffe46a2452877ae31a65",
+  "validated_by_tradingview_compiler": true
+ },
+ "config": {
+  "symbol": "BINANCE:BTCUSDT",
+  "timeframe": "1h",
+  "date_from": "2024-01-01",
+  "date_to": "2025-06-30",
+  "inputs": {
+   "in_0": 5
+  },
+  "initial_capital": 10000,
+  "commission_pct_per_fill": 0.03,
+  "margin_long": 10,
+  "margin_short": 10,
+  "warmup_bars": 1000,
+  "risk_pct": 1.0,
+  "stop_atr": 1.5,
+  "rr": 2.0,
+  "max_bars": 48
+ },
+ "bars": {
+  "n": 13105,
+  "first": "2024-01-01T00:00:00+00:00",
+  "last": "2025-06-30T00:00:00+00:00",
+  "source": "local Binance spot 1h (VAL split), the 13,105 bars TradingView processed in Phase 2"
+ },
+ "pred": {
+  "5": {
+   "trades": 291,
+   "wins": 108,
+   "losses": 183,
+   "win_rate": 37.11340206185567,
+   "pf": 1.0147040619006698,
+   "net": 284.9487809293093,
+   "net_pct": 2.849487809293093,
+   "commission_paid": 1633.6381150707,
+   "gross_profit": 19663.864814758763,
+   "gross_loss": 19378.916033829453,
+   "margin_calls": 0,
+   "n_entry_orders": 291,
+   "n_rejected_margin": 0,
+   "n_skipped_no_qty": 0,
+   "same_bar_exits": 25,
+   "gap_exits": 0,
+   "time_stops": 15,
+   "bracket_exits": 276,
+   "long_trades": 154,
+   "short_trades": 137,
+   "open_trades": 0,
+   "pending_entry_at_end": 0,
+   "max_leverage_at_fill": 2.594125414463771
+  }
+ },
+ "pred_first_trade_entry": "2024-02-12T21:00:00+00:00",
+ "pred_last_trade_exit": "2025-06-26T03:00:00+00:00",
+ "pred_trade_list_sha256": "defdb4a2b78ba57ded3862f9c5a0920cdb977bef064ce5e0c98b1d146abb1331",
+ "pred_last_200_trades_by_exit": [
+  {
+   "side": "long",
+   "entry_time": "2024-07-15T02:00:00+00:00",
+   "exit_time": "2024-07-15T04:00:00+00:00",
+   "entry_price": 61389.99,
+   "exit_price": 62813.0,
+   "qty": 0.13396,
+   "comment": "xL",
+   "profit": 185.63495
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-07-15T06:00:00+00:00",
+   "exit_time": "2024-07-15T22:00:00+00:00",
+   "entry_price": 62800.0,
+   "exit_price": 64342.72,
+   "qty": 0.12597,
+   "comment": "xL",
+   "profit": 189.531588
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-07-15T23:00:00+00:00",
+   "exit_time": "2024-07-16T05:00:00+00:00",
+   "entry_price": 64343.6,
+   "exit_price": 63517.14,
+   "qty": 0.11986,
+   "comment": "xL",
+   "profit": -103.657112
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-07-16T16:00:00+00:00",
+   "exit_time": "2024-07-17T16:00:00+00:00",
+   "entry_price": 64878.24,
+   "exit_price": 63873.83,
+   "qty": 0.09759,
+   "comment": "xL",
+   "profit": -101.789846
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-07-19T17:00:00+00:00",
+   "exit_time": "2024-07-21T17:00:00+00:00",
+   "entry_price": 66419.43,
+   "exit_price": 67553.99,
+   "qty": 0.12233,
+   "comment": "time-stop",
+   "profit": 133.874034
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-07-26T04:00:00+00:00",
+   "exit_time": "2024-07-27T13:00:00+00:00",
+   "entry_price": 67042.0,
+   "exit_price": 68734.95,
+   "qty": 0.11618,
+   "comment": "xL",
+   "profit": 191.954561
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-07-27T14:00:00+00:00",
+   "exit_time": "2024-07-27T15:00:00+00:00",
+   "entry_price": 69226.01,
+   "exit_price": 68677.95,
+   "qty": 0.18295,
+   "comment": "xL",
+   "profit": -107.836436
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-07-28T19:00:00+00:00",
+   "exit_time": "2024-07-29T02:00:00+00:00",
+   "entry_price": 68236.0,
+   "exit_price": 69404.52,
+   "qty": 0.16977,
+   "comment": "xL",
+   "profit": 191.369471
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-07-29T06:00:00+00:00",
+   "exit_time": "2024-07-29T14:00:00+00:00",
+   "entry_price": 69662.07,
+   "exit_price": 69015.42,
+   "qty": 0.15635,
+   "comment": "xL",
+   "profit": -107.608395
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-07-31T20:00:00+00:00",
+   "exit_time": "2024-08-01T04:00:00+00:00",
+   "entry_price": 65256.83,
+   "exit_price": 63642.32,
+   "qty": 0.12391,
+   "comment": "xS",
+   "profit": 195.262366
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-01T05:00:00+00:00",
+   "exit_time": "2024-08-01T08:00:00+00:00",
+   "entry_price": 63740.41,
+   "exit_price": 64524.2,
+   "qty": 0.13011,
+   "comment": "xS",
+   "profit": -106.985469
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-01T16:00:00+00:00",
+   "exit_time": "2024-08-01T20:00:00+00:00",
+   "entry_price": 62907.44,
+   "exit_price": 63695.46,
+   "qty": 0.12805,
+   "comment": "xS",
+   "profit": -105.769411
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-02T08:00:00+00:00",
+   "exit_time": "2024-08-02T13:00:00+00:00",
+   "entry_price": 64164.07,
+   "exit_price": 65059.07,
+   "qty": 0.11156,
+   "comment": "xS",
+   "profit": -104.17104
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-02T18:00:00+00:00",
+   "exit_time": "2024-08-03T00:00:00+00:00",
+   "entry_price": 63098.01,
+   "exit_price": 60949.42,
+   "qty": 0.09197,
+   "comment": "xS",
+   "profit": 194.18323
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-03T01:00:00+00:00",
+   "exit_time": "2024-08-04T16:00:00+00:00",
+   "entry_price": 61132.01,
+   "exit_price": 58841.82,
+   "qty": 0.08798,
+   "comment": "xS",
+   "profit": 198.324327
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-04T17:00:00+00:00",
+   "exit_time": "2024-08-04T19:00:00+00:00",
+   "entry_price": 58663.9,
+   "exit_price": 59442.54,
+   "qty": 0.13194,
+   "comment": "xS",
+   "profit": -107.408651
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-05T01:00:00+00:00",
+   "exit_time": "2024-08-05T01:00:00+00:00",
+   "entry_price": 56174.01,
+   "exit_price": 53698.99,
+   "qty": 0.08215,
+   "comment": "xS",
+   "profit": 200.615073
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-05T02:00:00+00:00",
+   "exit_time": "2024-08-05T06:00:00+00:00",
+   "entry_price": 54432.65,
+   "exit_price": 51278.6,
+   "qty": 0.06573,
+   "comment": "xS",
+   "profit": 205.231186
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-05T07:00:00+00:00",
+   "exit_time": "2024-08-05T14:00:00+00:00",
+   "entry_price": 51588.0,
+   "exit_price": 53536.62,
+   "qty": 0.05425,
+   "comment": "xS",
+   "profit": -107.423538
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-12T07:00:00+00:00",
+   "exit_time": "2024-08-12T11:00:00+00:00",
+   "entry_price": 58403.76,
+   "exit_price": 59139.51,
+   "qty": 0.14223,
+   "comment": "xS",
+   "profit": -109.661176
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-12T14:00:00+00:00",
+   "exit_time": "2024-08-12T14:00:00+00:00",
+   "entry_price": 58157.55,
+   "exit_price": 59203.85,
+   "qty": 0.09896,
+   "comment": "xS",
+   "profit": -107.026073
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-13T10:00:00+00:00",
+   "exit_time": "2024-08-13T16:00:00+00:00",
+   "entry_price": 58946.01,
+   "exit_price": 59880.87,
+   "qty": 0.10962,
+   "comment": "xS",
+   "profit": -106.387094
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-08-14T12:00:00+00:00",
+   "exit_time": "2024-08-14T13:00:00+00:00",
+   "entry_price": 61296.88,
+   "exit_price": 60611.06,
+   "qty": 0.14787,
+   "comment": "xL",
+   "profit": -106.820162
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-15T02:00:00+00:00",
+   "exit_time": "2024-08-15T12:00:00+00:00",
+   "entry_price": 58204.93,
+   "exit_price": 59044.05,
+   "qty": 0.11958,
+   "comment": "xS",
+   "profit": -104.54816
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-15T19:00:00+00:00",
+   "exit_time": "2024-08-15T20:00:00+00:00",
+   "entry_price": 57872.82,
+   "exit_price": 56093.24,
+   "qty": 0.1116,
+   "comment": "xS",
+   "profit": 194.785544
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-15T21:00:00+00:00",
+   "exit_time": "2024-08-15T22:00:00+00:00",
+   "entry_price": 56671.06,
+   "exit_price": 57678.9,
+   "qty": 0.10046,
+   "comment": "xS",
+   "profit": -104.693885
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-19T10:00:00+00:00",
+   "exit_time": "2024-08-19T13:00:00+00:00",
+   "entry_price": 58006.6,
+   "exit_price": 58539.36,
+   "qty": 0.18808,
+   "comment": "xS",
+   "profit": -106.77749
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-08-20T06:00:00+00:00",
+   "exit_time": "2024-08-20T11:00:00+00:00",
+   "entry_price": 61120.0,
+   "exit_price": 60451.77,
+   "qty": 0.14835,
+   "comment": "xL",
+   "profit": -104.542472
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-08-23T16:00:00+00:00",
+   "exit_time": "2024-08-23T17:00:00+00:00",
+   "entry_price": 61533.04,
+   "exit_price": 62937.11,
+   "qty": 0.13972,
+   "comment": "xL",
+   "profit": 190.95937
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-08-23T18:00:00+00:00",
+   "exit_time": "2024-08-23T21:00:00+00:00",
+   "entry_price": 62999.88,
+   "exit_price": 64605.8,
+   "qty": 0.12453,
+   "comment": "xL",
+   "profit": 195.217997
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-08-23T22:00:00+00:00",
+   "exit_time": "2024-08-25T22:00:00+00:00",
+   "entry_price": 64392.58,
+   "exit_price": 64383.73,
+   "qty": 0.1137,
+   "comment": "time-stop",
+   "profit": -5.398805
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-28T08:00:00+00:00",
+   "exit_time": "2024-08-28T09:00:00+00:00",
+   "entry_price": 58600.98,
+   "exit_price": 59382.1,
+   "qty": 0.13045,
+   "comment": "xS",
+   "profit": -106.514372
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-08-29T19:00:00+00:00",
+   "exit_time": "2024-08-31T19:00:00+00:00",
+   "entry_price": 59161.01,
+   "exit_price": 58920.53,
+   "qty": 0.1192,
+   "comment": "time-stop",
+   "profit": 24.44262
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-09-01T11:00:00+00:00",
+   "exit_time": "2024-09-01T18:00:00+00:00",
+   "entry_price": 57931.0,
+   "exit_price": 58376.96,
+   "qty": 0.22665,
+   "comment": "xS",
+   "profit": -108.985194
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-09-01T23:00:00+00:00",
+   "exit_time": "2024-09-02T05:00:00+00:00",
+   "entry_price": 57309.0,
+   "exit_price": 57982.45,
+   "qty": 0.14847,
+   "comment": "xS",
+   "profit": -105.122318
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-09-04T02:00:00+00:00",
+   "exit_time": "2024-09-04T14:00:00+00:00",
+   "entry_price": 56784.01,
+   "exit_price": 57538.5,
+   "qty": 0.13113,
+   "comment": "xS",
+   "profit": -103.433607
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-09-05T10:00:00+00:00",
+   "exit_time": "2024-09-06T07:00:00+00:00",
+   "entry_price": 56797.0,
+   "exit_price": 55525.21,
+   "qty": 0.15395,
+   "comment": "xS",
+   "profit": 190.604469
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-09-06T08:00:00+00:00",
+   "exit_time": "2024-09-06T12:00:00+00:00",
+   "entry_price": 55804.28,
+   "exit_price": 56489.26,
+   "qty": 0.1457,
+   "comment": "xS",
+   "profit": -104.709937
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-09-06T15:00:00+00:00",
+   "exit_time": "2024-09-06T20:00:00+00:00",
+   "entry_price": 54734.0,
+   "exit_price": 52915.27,
+   "qty": 0.1086,
+   "comment": "xS",
+   "profit": 194.006865
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-09-06T21:00:00+00:00",
+   "exit_time": "2024-09-06T23:00:00+00:00",
+   "entry_price": 52888.0,
+   "exit_price": 53926.69,
+   "qty": 0.09695,
+   "comment": "xS",
+   "profit": -103.807701
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-09-13T21:00:00+00:00",
+   "exit_time": "2024-09-15T21:00:00+00:00",
+   "entry_price": 59838.52,
+   "exit_price": 59796.0,
+   "qty": 0.15081,
+   "comment": "time-stop",
+   "profit": -11.825066
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-09-17T16:00:00+00:00",
+   "exit_time": "2024-09-17T18:00:00+00:00",
+   "entry_price": 61135.49,
+   "exit_price": 60384.17,
+   "qty": 0.13249,
+   "comment": "xL",
+   "profit": -104.372429
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-09-19T10:00:00+00:00",
+   "exit_time": "2024-09-19T17:00:00+00:00",
+   "entry_price": 62272.01,
+   "exit_price": 63777.65,
+   "qty": 0.13084,
+   "comment": "xL",
+   "profit": 192.050236
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-09-19T18:00:00+00:00",
+   "exit_time": "2024-09-19T21:00:00+00:00",
+   "entry_price": 63709.22,
+   "exit_price": 62894.92,
+   "qty": 0.12332,
+   "comment": "xL",
+   "profit": -105.103323
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-09-20T04:00:00+00:00",
+   "exit_time": "2024-09-20T13:00:00+00:00",
+   "entry_price": 63742.15,
+   "exit_price": 63040.36,
+   "qty": 0.14159,
+   "comment": "xL",
+   "profit": -104.751787
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-09-27T04:00:00+00:00",
+   "exit_time": "2024-09-29T04:00:00+00:00",
+   "entry_price": 65366.01,
+   "exit_price": 65815.93,
+   "qty": 0.15051,
+   "comment": "time-stop",
+   "profit": 61.794201
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-10-01T14:00:00+00:00",
+   "exit_time": "2024-10-01T17:00:00+00:00",
+   "entry_price": 62866.8,
+   "exit_price": 61728.34,
+   "qty": 0.17381,
+   "comment": "xS",
+   "profit": 191.378968
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-10-01T18:00:00+00:00",
+   "exit_time": "2024-10-01T20:00:00+00:00",
+   "entry_price": 62152.0,
+   "exit_price": 60546.06,
+   "qty": 0.1256,
+   "comment": "xS",
+   "profit": 197.082801
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-10-01T21:00:00+00:00",
+   "exit_time": "2024-10-02T02:00:00+00:00",
+   "entry_price": 60809.03,
+   "exit_price": 61724.45,
+   "qty": 0.11232,
+   "comment": "xS",
+   "profit": -106.948863
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-10-02T12:00:00+00:00",
+   "exit_time": "2024-10-02T15:00:00+00:00",
+   "entry_price": 61164.01,
+   "exit_price": 61888.76,
+   "qty": 0.1404,
+   "comment": "xS",
+   "profit": -106.937883
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-10-02T19:00:00+00:00",
+   "exit_time": "2024-10-04T08:00:00+00:00",
+   "entry_price": 60762.1,
+   "exit_price": 61637.86,
+   "qty": 0.11497,
+   "comment": "xS",
+   "profit": -104.907824
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-07T15:00:00+00:00",
+   "exit_time": "2024-10-07T18:00:00+00:00",
+   "entry_price": 63991.89,
+   "exit_price": 63381.36,
+   "qty": 0.16319,
+   "comment": "xL",
+   "profit": -105.868203
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-10-09T18:00:00+00:00",
+   "exit_time": "2024-10-09T20:00:00+00:00",
+   "entry_price": 61748.0,
+   "exit_price": 60675.24,
+   "qty": 0.18378,
+   "comment": "xS",
+   "profit": 190.40215
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-10-09T21:00:00+00:00",
+   "exit_time": "2024-10-10T05:00:00+00:00",
+   "entry_price": 60420.01,
+   "exit_price": 61037.32,
+   "qty": 0.16277,
+   "comment": "xS",
+   "profit": -106.410432
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-10-10T15:00:00+00:00",
+   "exit_time": "2024-10-10T18:00:00+00:00",
+   "entry_price": 60593.95,
+   "exit_price": 59478.49,
+   "qty": 0.17825,
+   "comment": "xS",
+   "profit": 192.409871
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-10-10T19:00:00+00:00",
+   "exit_time": "2024-10-10T21:00:00+00:00",
+   "entry_price": 59502.0,
+   "exit_price": 60180.63,
+   "qty": 0.14933,
+   "comment": "xS",
+   "profit": -106.70148
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-12T13:00:00+00:00",
+   "exit_time": "2024-10-13T11:00:00+00:00",
+   "entry_price": 63056.26,
+   "exit_price": 62629.46,
+   "qty": 0.23495,
+   "comment": "xL",
+   "profit": -109.135618
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-14T08:00:00+00:00",
+   "exit_time": "2024-10-14T14:00:00+00:00",
+   "entry_price": 64620.87,
+   "exit_price": 65863.95,
+   "qty": 0.15957,
+   "comment": "xL",
+   "profit": 192.111837
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-14T15:00:00+00:00",
+   "exit_time": "2024-10-15T05:00:00+00:00",
+   "entry_price": 65922.0,
+   "exit_price": 65206.99,
+   "qty": 0.1414,
+   "comment": "xL",
+   "profit": -106.664906
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-15T13:00:00+00:00",
+   "exit_time": "2024-10-15T13:00:00+00:00",
+   "entry_price": 65802.01,
+   "exit_price": 66938.89,
+   "qty": 0.17598,
+   "comment": "xL",
+   "profit": 193.060219
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-15T14:00:00+00:00",
+   "exit_time": "2024-10-15T14:00:00+00:00",
+   "entry_price": 67658.0,
+   "exit_price": 66916.13,
+   "qty": 0.13744,
+   "comment": "xL",
+   "profit": -107.511373
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-16T02:00:00+00:00",
+   "exit_time": "2024-10-18T02:00:00+00:00",
+   "entry_price": 67376.0,
+   "exit_price": 68085.5,
+   "qty": 0.10243,
+   "comment": "time-stop",
+   "profit": 68.511489
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-18T15:00:00+00:00",
+   "exit_time": "2024-10-20T15:00:00+00:00",
+   "entry_price": 68426.99,
+   "exit_price": 68638.0,
+   "qty": 0.16759,
+   "comment": "time-stop",
+   "profit": 28.471949
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-21T01:00:00+00:00",
+   "exit_time": "2024-10-21T02:00:00+00:00",
+   "entry_price": 69160.0,
+   "exit_price": 68774.49,
+   "qty": 0.26423,
+   "comment": "xL",
+   "profit": -112.797236
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-27T23:00:00+00:00",
+   "exit_time": "2024-10-28T01:00:00+00:00",
+   "entry_price": 68124.0,
+   "exit_price": 67751.83,
+   "qty": 0.27067,
+   "comment": "xL",
+   "profit": -111.768507
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-28T08:00:00+00:00",
+   "exit_time": "2024-10-28T13:00:00+00:00",
+   "entry_price": 68415.52,
+   "exit_price": 69243.03,
+   "qty": 0.24076,
+   "comment": "xL",
+   "profit": 189.288506
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-28T18:00:00+00:00",
+   "exit_time": "2024-10-28T22:00:00+00:00",
+   "entry_price": 68984.0,
+   "exit_price": 70080.67,
+   "qty": 0.18512,
+   "comment": "xL",
+   "profit": 195.292455
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-28T23:00:00+00:00",
+   "exit_time": "2024-10-29T02:00:00+00:00",
+   "entry_price": 69961.64,
+   "exit_price": 71122.38,
+   "qty": 0.17827,
+   "comment": "xL",
+   "profit": 199.379805
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-29T03:00:00+00:00",
+   "exit_time": "2024-10-29T16:00:00+00:00",
+   "entry_price": 71190.05,
+   "exit_price": 72571.8,
+   "qty": 0.15264,
+   "comment": "xL",
+   "profit": 204.327177
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-29T17:00:00+00:00",
+   "exit_time": "2024-10-29T20:00:00+00:00",
+   "entry_price": 72739.43,
+   "exit_price": 72023.25,
+   "qty": 0.1501,
+   "comment": "xL",
+   "profit": -114.017281
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-10-30T21:00:00+00:00",
+   "exit_time": "2024-10-30T21:00:00+00:00",
+   "entry_price": 72857.14,
+   "exit_price": 72117.95,
+   "qty": 0.14388,
+   "comment": "xL",
+   "profit": -112.612362
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-11-03T14:00:00+00:00",
+   "exit_time": "2024-11-03T19:00:00+00:00",
+   "entry_price": 68048.13,
+   "exit_price": 68569.81,
+   "qty": 0.20172,
+   "comment": "xS",
+   "profit": -113.500861
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-11-04T08:00:00+00:00",
+   "exit_time": "2024-11-04T17:00:00+00:00",
+   "entry_price": 68618.0,
+   "exit_price": 67262.17,
+   "qty": 0.15355,
+   "comment": "xS",
+   "profit": 201.928376
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-11-04T22:00:00+00:00",
+   "exit_time": "2024-11-04T22:00:00+00:00",
+   "entry_price": 67120.56,
+   "exit_price": 67916.88,
+   "qty": 0.13326,
+   "comment": "xS",
+   "profit": -111.51613
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-06T04:00:00+00:00",
+   "exit_time": "2024-11-06T07:00:00+00:00",
+   "entry_price": 74348.53,
+   "exit_price": 72944.24,
+   "qty": 0.07477,
+   "comment": "xL",
+   "profit": -108.302687
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-06T17:00:00+00:00",
+   "exit_time": "2024-11-08T17:00:00+00:00",
+   "entry_price": 74333.99,
+   "exit_price": 75919.3,
+   "qty": 0.07598,
+   "comment": "time-stop",
+   "profit": 117.02698
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-08T19:00:00+00:00",
+   "exit_time": "2024-11-09T17:00:00+00:00",
+   "entry_price": 76812.0,
+   "exit_price": 75999.15,
+   "qty": 0.12928,
+   "comment": "xL",
+   "profit": -111.011876
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-10T03:00:00+00:00",
+   "exit_time": "2024-11-10T04:00:00+00:00",
+   "entry_price": 77033.99,
+   "exit_price": 78135.34,
+   "qty": 0.18882,
+   "comment": "xL",
+   "profit": 199.167185
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-10T05:00:00+00:00",
+   "exit_time": "2024-11-10T17:00:00+00:00",
+   "entry_price": 79122.02,
+   "exit_price": 80627.83,
+   "qty": 0.14075,
+   "comment": "xL",
+   "profit": 205.19732
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-10T18:00:00+00:00",
+   "exit_time": "2024-11-10T19:00:00+00:00",
+   "entry_price": 80333.01,
+   "exit_price": 79515.53,
+   "qty": 0.13214,
+   "comment": "xL",
+   "profit": -114.358523
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-10T23:00:00+00:00",
+   "exit_time": "2024-11-11T15:00:00+00:00",
+   "entry_price": 80614.0,
+   "exit_price": 82971.15,
+   "qty": 0.09068,
+   "comment": "xL",
+   "profit": 209.296192
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-11T16:00:00+00:00",
+   "exit_time": "2024-11-11T19:00:00+00:00",
+   "entry_price": 84059.53,
+   "exit_price": 86534.62,
+   "qty": 0.08805,
+   "comment": "xL",
+   "profit": 213.42543
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-11T20:00:00+00:00",
+   "exit_time": "2024-11-11T23:00:00+00:00",
+   "entry_price": 86102.21,
+   "exit_price": 88858.93,
+   "qty": 0.0806,
+   "comment": "xL",
+   "profit": 217.961072
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-12T00:00:00+00:00",
+   "exit_time": "2024-11-12T00:00:00+00:00",
+   "entry_price": 88648.0,
+   "exit_price": 87017.56,
+   "qty": 0.06948,
+   "comment": "xL",
+   "profit": -116.944544
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-12T01:00:00+00:00",
+   "exit_time": "2024-11-12T02:00:00+00:00",
+   "entry_price": 88978.56,
+   "exit_price": 87201.99,
+   "qty": 0.0631,
+   "comment": "xL",
+   "profit": -115.436665
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-12T07:00:00+00:00",
+   "exit_time": "2024-11-12T09:00:00+00:00",
+   "entry_price": 89545.46,
+   "exit_price": 87751.02,
+   "qty": 0.06183,
+   "comment": "xL",
+   "profit": -114.238898
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-12T21:00:00+00:00",
+   "exit_time": "2024-11-12T23:00:00+00:00",
+   "entry_price": 89472.01,
+   "exit_price": 87390.79,
+   "qty": 0.05276,
+   "comment": "xL",
+   "profit": -112.604552
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-13T19:00:00+00:00",
+   "exit_time": "2024-11-13T19:00:00+00:00",
+   "entry_price": 92824.0,
+   "exit_price": 90863.25,
+   "qty": 0.05543,
+   "comment": "xL",
+   "profit": -111.738908
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-21T10:00:00+00:00",
+   "exit_time": "2024-11-21T15:00:00+00:00",
+   "entry_price": 97613.24,
+   "exit_price": 96424.09,
+   "qty": 0.09046,
+   "comment": "xL",
+   "profit": -112.836294
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-11-21T18:00:00+00:00",
+   "exit_time": "2024-11-23T18:00:00+00:00",
+   "entry_price": 98048.65,
+   "exit_price": 97900.79,
+   "qty": 0.07967,
+   "comment": "time-stop",
+   "profit": -16.463394
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-11-26T21:00:00+00:00",
+   "exit_time": "2024-11-27T01:00:00+00:00",
+   "entry_price": 91036.0,
+   "exit_price": 92720.04,
+   "qty": 0.06311,
+   "comment": "xS",
+   "profit": -109.758818
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-12-05T03:00:00+00:00",
+   "exit_time": "2024-12-05T19:00:00+00:00",
+   "entry_price": 101248.19,
+   "exit_price": 99704.1,
+   "qty": 0.06812,
+   "comment": "xL",
+   "profit": -109.290072
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-12-06T09:00:00+00:00",
+   "exit_time": "2024-12-08T09:00:00+00:00",
+   "entry_price": 98345.38,
+   "exit_price": 98980.02,
+   "qty": 0.05376,
+   "comment": "time-stop",
+   "profit": 30.935782
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-12-10T16:00:00+00:00",
+   "exit_time": "2024-12-11T02:00:00+00:00",
+   "entry_price": 95658.79,
+   "exit_price": 97220.65,
+   "qty": 0.06684,
+   "comment": "xS",
+   "profit": -108.262341
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-12-11T20:00:00+00:00",
+   "exit_time": "2024-12-12T19:00:00+00:00",
+   "entry_price": 101122.71,
+   "exit_price": 99783.78,
+   "qty": 0.07716,
+   "comment": "xL",
+   "profit": -107.962422
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-12-15T15:00:00+00:00",
+   "exit_time": "2024-12-15T23:00:00+00:00",
+   "entry_price": 102994.37,
+   "exit_price": 104467.21,
+   "qty": 0.13883,
+   "comment": "xL",
+   "profit": 195.83381
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-12-16T00:00:00+00:00",
+   "exit_time": "2024-12-16T00:00:00+00:00",
+   "entry_price": 104463.99,
+   "exit_price": 106271.75,
+   "qty": 0.11528,
+   "comment": "xL",
+   "profit": 201.110488
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-12-16T01:00:00+00:00",
+   "exit_time": "2024-12-16T03:00:00+00:00",
+   "entry_price": 105444.95,
+   "exit_price": 104356.69,
+   "qty": 0.09759,
+   "comment": "xL",
+   "profit": -112.345656
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-12-16T15:00:00+00:00",
+   "exit_time": "2024-12-17T14:00:00+00:00",
+   "entry_price": 105487.01,
+   "exit_price": 107835.27,
+   "qty": 0.0895,
+   "comment": "xL",
+   "profit": 204.441567
+  },
+  {
+   "side": "long",
+   "entry_time": "2024-12-17T15:00:00+00:00",
+   "exit_time": "2024-12-17T15:00:00+00:00",
+   "entry_price": 108258.38,
+   "exit_price": 107213.6,
+   "qty": 0.10254,
+   "comment": "xL",
+   "profit": -113.76009
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-12-19T20:00:00+00:00",
+   "exit_time": "2024-12-20T11:00:00+00:00",
+   "entry_price": 97199.72,
+   "exit_price": 93232.08,
+   "qty": 0.05342,
+   "comment": "xS",
+   "profit": 208.899469
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-12-20T12:00:00+00:00",
+   "exit_time": "2024-12-20T13:00:00+00:00",
+   "entry_price": 92723.99,
+   "exit_price": 94758.26,
+   "qty": 0.05313,
+   "comment": "xS",
+   "profit": -111.069045
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-12-23T19:00:00+00:00",
+   "exit_time": "2024-12-23T21:00:00+00:00",
+   "entry_price": 92758.54,
+   "exit_price": 94243.1,
+   "qty": 0.07205,
+   "comment": "xS",
+   "profit": -111.004588
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-12-29T19:00:00+00:00",
+   "exit_time": "2024-12-30T01:00:00+00:00",
+   "entry_price": 93652.0,
+   "exit_price": 94250.53,
+   "qty": 0.17687,
+   "comment": "xS",
+   "profit": -115.832297
+  },
+  {
+   "side": "short",
+   "entry_time": "2024-12-30T14:00:00+00:00",
+   "exit_time": "2024-12-30T17:00:00+00:00",
+   "entry_price": 92680.52,
+   "exit_price": 93487.63,
+   "qty": 0.12972,
+   "comment": "xS",
+   "profit": -111.943229
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-02T19:00:00+00:00",
+   "exit_time": "2025-01-03T08:00:00+00:00",
+   "entry_price": 97319.74,
+   "exit_price": 96193.3,
+   "qty": 0.09195,
+   "comment": "xL",
+   "profit": -108.914215
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-03T20:00:00+00:00",
+   "exit_time": "2025-01-04T09:00:00+00:00",
+   "entry_price": 98592.02,
+   "exit_price": 97760.94,
+   "qty": 0.12332,
+   "comment": "xL",
+   "profit": -109.75306
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-06T16:00:00+00:00",
+   "exit_time": "2025-01-07T11:00:00+00:00",
+   "entry_price": 102147.95,
+   "exit_price": 101058.14,
+   "qty": 0.09304,
+   "comment": "xL",
+   "profit": -107.067811
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-01-08T17:00:00+00:00",
+   "exit_time": "2025-01-09T13:00:00+00:00",
+   "entry_price": 94787.87,
+   "exit_price": 92323.28,
+   "qty": 0.08141,
+   "comment": "xS",
+   "profit": 196.072456
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-01-09T14:00:00+00:00",
+   "exit_time": "2025-01-09T15:00:00+00:00",
+   "entry_price": 91986.41,
+   "exit_price": 93227.61,
+   "qty": 0.08241,
+   "comment": "xS",
+   "profit": -106.866338
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-01-09T20:00:00+00:00",
+   "exit_time": "2025-01-10T02:00:00+00:00",
+   "entry_price": 91909.59,
+   "exit_price": 93425.46,
+   "qty": 0.06677,
+   "comment": "xS",
+   "profit": -104.927086
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-01-10T14:00:00+00:00",
+   "exit_time": "2025-01-10T17:00:00+00:00",
+   "entry_price": 93557.23,
+   "exit_price": 94794.65,
+   "qty": 0.08095,
+   "comment": "xS",
+   "profit": -104.743274
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-15T01:00:00+00:00",
+   "exit_time": "2025-01-15T14:00:00+00:00",
+   "entry_price": 96889.36,
+   "exit_price": 99100.66,
+   "qty": 0.08965,
+   "comment": "xL",
+   "profit": 192.971893
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-15T15:00:00+00:00",
+   "exit_time": "2025-01-16T14:00:00+00:00",
+   "entry_price": 99434.8,
+   "exit_price": 98328.23,
+   "qty": 0.09132,
+   "comment": "xL",
+   "profit": -106.469888
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-16T18:00:00+00:00",
+   "exit_time": "2025-01-17T10:00:00+00:00",
+   "entry_price": 99838.55,
+   "exit_price": 102367.01,
+   "qty": 0.07909,
+   "comment": "xL",
+   "profit": 195.17817
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-17T11:00:00+00:00",
+   "exit_time": "2025-01-17T16:00:00+00:00",
+   "entry_price": 102321.54,
+   "exit_price": 104500.67,
+   "qty": 0.09356,
+   "comment": "xL",
+   "profit": 198.074317
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-17T17:00:00+00:00",
+   "exit_time": "2025-01-18T03:00:00+00:00",
+   "entry_price": 104972.81,
+   "exit_price": 103815.37,
+   "qty": 0.08978,
+   "comment": "xL",
+   "profit": -109.538464
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-18T14:00:00+00:00",
+   "exit_time": "2025-01-19T22:00:00+00:00",
+   "entry_price": 104365.81,
+   "exit_price": 103134.92,
+   "qty": 0.08353,
+   "comment": "xL",
+   "profit": -108.016002
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-20T09:00:00+00:00",
+   "exit_time": "2025-01-20T12:00:00+00:00",
+   "entry_price": 108320.0,
+   "exit_price": 105692.25,
+   "qty": 0.03871,
+   "comment": "xL",
+   "profit": -104.205527
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-24T13:00:00+00:00",
+   "exit_time": "2025-01-26T13:00:00+00:00",
+   "entry_price": 105526.58,
+   "exit_price": 104890.0,
+   "qty": 0.06892,
+   "comment": "time-stop",
+   "profit": -48.223667
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-01-27T11:00:00+00:00",
+   "exit_time": "2025-01-27T12:00:00+00:00",
+   "entry_price": 98392.74,
+   "exit_price": 99632.14,
+   "qty": 0.08086,
+   "comment": "xS",
+   "profit": -105.021572
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-01-28T14:00:00+00:00",
+   "exit_time": "2025-01-28T15:00:00+00:00",
+   "entry_price": 102597.37,
+   "exit_price": 103780.94,
+   "qty": 0.08378,
+   "comment": "xS",
+   "profit": -104.346607
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-01-30T15:00:00+00:00",
+   "exit_time": "2025-01-30T18:00:00+00:00",
+   "entry_price": 105920.57,
+   "exit_price": 104860.65,
+   "qty": 0.09258,
+   "comment": "xL",
+   "profit": -103.981631
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-01T11:00:00+00:00",
+   "exit_time": "2025-02-02T03:00:00+00:00",
+   "entry_price": 101638.0,
+   "exit_price": 100016.6,
+   "qty": 0.11975,
+   "comment": "xS",
+   "profit": 186.918208
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-02T04:00:00+00:00",
+   "exit_time": "2025-02-02T05:00:00+00:00",
+   "entry_price": 99206.85,
+   "exit_price": 100151.87,
+   "qty": 0.10471,
+   "comment": "xS",
+   "profit": -105.2155
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-02T12:00:00+00:00",
+   "exit_time": "2025-02-02T18:00:00+00:00",
+   "entry_price": 98864.6,
+   "exit_price": 96886.71,
+   "qty": 0.09899,
+   "comment": "xS",
+   "profit": 189.978104
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-02T19:00:00+00:00",
+   "exit_time": "2025-02-02T19:00:00+00:00",
+   "entry_price": 97087.92,
+   "exit_price": 98305.62,
+   "qty": 0.08196,
+   "comment": "xS",
+   "profit": -104.607028
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-02T22:00:00+00:00",
+   "exit_time": "2025-02-03T01:00:00+00:00",
+   "entry_price": 97020.56,
+   "exit_price": 94232.01,
+   "qty": 0.07083,
+   "comment": "xS",
+   "profit": 193.449071
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-03T02:00:00+00:00",
+   "exit_time": "2025-02-03T08:00:00+00:00",
+   "entry_price": 93436.97,
+   "exit_price": 95525.2,
+   "qty": 0.04821,
+   "comment": "xS",
+   "profit": -103.406528
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-11T20:00:00+00:00",
+   "exit_time": "2025-02-11T21:00:00+00:00",
+   "entry_price": 95040.81,
+   "exit_price": 95883.44,
+   "qty": 0.11827,
+   "comment": "xS",
+   "profit": -106.432033
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-17T00:00:00+00:00",
+   "exit_time": "2025-02-17T14:00:00+00:00",
+   "entry_price": 96118.12,
+   "exit_price": 96638.89,
+   "qty": 0.18932,
+   "comment": "xS",
+   "profit": -109.540004
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-17T16:00:00+00:00",
+   "exit_time": "2025-02-17T21:00:00+00:00",
+   "entry_price": 95659.45,
+   "exit_price": 96324.02,
+   "qty": 0.1467,
+   "comment": "xS",
+   "profit": -105.941612
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-02-20T19:00:00+00:00",
+   "exit_time": "2025-02-21T15:00:00+00:00",
+   "entry_price": 98295.09,
+   "exit_price": 97563.63,
+   "qty": 0.13184,
+   "comment": "xL",
+   "profit": -104.18229
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-24T05:00:00+00:00",
+   "exit_time": "2025-02-24T06:00:00+00:00",
+   "entry_price": 95298.0,
+   "exit_price": 95827.81,
+   "qty": 0.18005,
+   "comment": "xS",
+   "profit": -105.715951
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-24T15:00:00+00:00",
+   "exit_time": "2025-02-24T22:00:00+00:00",
+   "entry_price": 94674.45,
+   "exit_price": 93239.67,
+   "qty": 0.1315,
+   "comment": "xS",
+   "profit": 181.260358
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-24T23:00:00+00:00",
+   "exit_time": "2025-02-25T07:00:00+00:00",
+   "entry_price": 92432.07,
+   "exit_price": 90352.81,
+   "qty": 0.09248,
+   "comment": "xS",
+   "profit": 187.218781
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-25T08:00:00+00:00",
+   "exit_time": "2025-02-25T15:00:00+00:00",
+   "entry_price": 89320.01,
+   "exit_price": 86467.78,
+   "qty": 0.06873,
+   "comment": "xS",
+   "profit": 192.409199
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-25T19:00:00+00:00",
+   "exit_time": "2025-02-25T20:00:00+00:00",
+   "entry_price": 87070.07,
+   "exit_price": 88827.79,
+   "qty": 0.05686,
+   "comment": "xS",
+   "profit": -102.944425
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-26T13:00:00+00:00",
+   "exit_time": "2025-02-26T18:00:00+00:00",
+   "entry_price": 87938.81,
+   "exit_price": 85374.9,
+   "qty": 0.07716,
+   "comment": "xS",
+   "profit": 193.81943
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-26T19:00:00+00:00",
+   "exit_time": "2025-02-27T06:00:00+00:00",
+   "entry_price": 84258.25,
+   "exit_price": 86070.15,
+   "qty": 0.05566,
+   "comment": "xS",
+   "profit": -103.694498
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-27T15:00:00+00:00",
+   "exit_time": "2025-02-28T01:00:00+00:00",
+   "entry_price": 84969.99,
+   "exit_price": 81956.72,
+   "qty": 0.06625,
+   "comment": "xS",
+   "profit": 196.311469
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-02-28T02:00:00+00:00",
+   "exit_time": "2025-02-28T15:00:00+00:00",
+   "entry_price": 81661.55,
+   "exit_price": 83366.41,
+   "qty": 0.0597,
+   "comment": "xS",
+   "profit": -104.735793
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-03-03T14:00:00+00:00",
+   "exit_time": "2025-03-03T14:00:00+00:00",
+   "entry_price": 93586.82,
+   "exit_price": 92051.92,
+   "qty": 0.06563,
+   "comment": "xL",
+   "profit": -104.390528
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-03-04T02:00:00+00:00",
+   "exit_time": "2025-03-04T18:00:00+00:00",
+   "entry_price": 83380.72,
+   "exit_price": 85748.95,
+   "qty": 0.04209,
+   "comment": "xS",
+   "profit": -101.814401
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-03-06T02:00:00+00:00",
+   "exit_time": "2025-03-06T14:00:00+00:00",
+   "entry_price": 91057.2,
+   "exit_price": 89350.51,
+   "qty": 0.05781,
+   "comment": "xL",
+   "profit": -101.79256
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-03-08T18:00:00+00:00",
+   "exit_time": "2025-03-09T13:00:00+00:00",
+   "entry_price": 85943.07,
+   "exit_price": 83633.26,
+   "qty": 0.08455,
+   "comment": "xS",
+   "profit": 190.993132
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-03-09T14:00:00+00:00",
+   "exit_time": "2025-03-09T21:00:00+00:00",
+   "entry_price": 83489.96,
+   "exit_price": 81792.05,
+   "qty": 0.11728,
+   "comment": "xS",
+   "profit": 193.315603
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-03-09T22:00:00+00:00",
+   "exit_time": "2025-03-10T09:00:00+00:00",
+   "entry_price": 81845.12,
+   "exit_price": 83011.32,
+   "qty": 0.08703,
+   "comment": "xS",
+   "profit": -105.798623
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-03-10T15:00:00+00:00",
+   "exit_time": "2025-03-11T09:00:00+00:00",
+   "entry_price": 79847.09,
+   "exit_price": 81664.99,
+   "qty": 0.05525,
+   "comment": "xS",
+   "profit": -103.116038
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-03-19T22:00:00+00:00",
+   "exit_time": "2025-03-20T15:00:00+00:00",
+   "entry_price": 85636.0,
+   "exit_price": 84622.41,
+   "qty": 0.09807,
+   "comment": "xL",
+   "profit": -104.411944
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-03-23T17:00:00+00:00",
+   "exit_time": "2025-03-23T18:00:00+00:00",
+   "entry_price": 85250.01,
+   "exit_price": 84853.09,
+   "qty": 0.24782,
+   "comment": "xL",
+   "profit": -111.011199
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-03-23T23:00:00+00:00",
+   "exit_time": "2025-03-24T00:00:00+00:00",
+   "entry_price": 85361.22,
+   "exit_price": 86228.47,
+   "qty": 0.22428,
+   "comment": "xL",
+   "profit": 182.961589
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-03-24T04:00:00+00:00",
+   "exit_time": "2025-03-24T10:00:00+00:00",
+   "entry_price": 86532.07,
+   "exit_price": 87716.57,
+   "qty": 0.1673,
+   "comment": "xL",
+   "profit": 189.421311
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-03-24T11:00:00+00:00",
+   "exit_time": "2025-03-24T13:00:00+00:00",
+   "entry_price": 87801.28,
+   "exit_price": 87151.86,
+   "qty": 0.15549,
+   "comment": "xL",
+   "profit": -109.139355
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-03-24T15:00:00+00:00",
+   "exit_time": "2025-03-24T23:00:00+00:00",
+   "entry_price": 87961.9,
+   "exit_price": 87229.28,
+   "qty": 0.13634,
+   "comment": "xL",
+   "profit": -107.05108
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-03-25T12:00:00+00:00",
+   "exit_time": "2025-03-26T14:00:00+00:00",
+   "entry_price": 87370.44,
+   "exit_price": 86628.5,
+   "qty": 0.13319,
+   "comment": "xL",
+   "profit": -105.771464
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-03-29T07:00:00+00:00",
+   "exit_time": "2025-03-29T11:00:00+00:00",
+   "entry_price": 83787.28,
+   "exit_price": 82482.98,
+   "qty": 0.1499,
+   "comment": "xS",
+   "profit": 188.037396
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-03-29T12:00:00+00:00",
+   "exit_time": "2025-03-30T01:00:00+00:00",
+   "entry_price": 82293.56,
+   "exit_price": 83040.18,
+   "qty": 0.13345,
+   "comment": "xS",
+   "profit": -106.255575
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-03-30T17:00:00+00:00",
+   "exit_time": "2025-03-31T12:00:00+00:00",
+   "entry_price": 82284.01,
+   "exit_price": 82914.87,
+   "qty": 0.15626,
+   "comment": "xS",
+   "profit": -106.322377
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-04-06T19:00:00+00:00",
+   "exit_time": "2025-04-06T23:00:00+00:00",
+   "entry_price": 79107.29,
+   "exit_price": 77342.68,
+   "qty": 0.11052,
+   "comment": "xS",
+   "profit": 189.837442
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-04-07T04:00:00+00:00",
+   "exit_time": "2025-04-07T06:00:00+00:00",
+   "entry_price": 77707.78,
+   "exit_price": 75141.34,
+   "qty": 0.07747,
+   "comment": "xS",
+   "profit": 195.26974
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-04-07T07:00:00+00:00",
+   "exit_time": "2025-04-07T08:00:00+00:00",
+   "entry_price": 74810.0,
+   "exit_price": 76336.26,
+   "qty": 0.06641,
+   "comment": "xS",
+   "profit": -104.370214
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-04-08T10:00:00+00:00",
+   "exit_time": "2025-04-08T13:00:00+00:00",
+   "entry_price": 78900.0,
+   "exit_price": 80349.25,
+   "qty": 0.06922,
+   "comment": "xS",
+   "profit": -103.624055
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-04-08T15:00:00+00:00",
+   "exit_time": "2025-04-09T01:00:00+00:00",
+   "entry_price": 78479.91,
+   "exit_price": 75547.08,
+   "qty": 0.0677,
+   "comment": "xS",
+   "profit": 195.424303
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-04-09T02:00:00+00:00",
+   "exit_time": "2025-04-09T07:00:00+00:00",
+   "entry_price": 76070.53,
+   "exit_price": 77522.28,
+   "qty": 0.06973,
+   "comment": "xS",
+   "profit": -104.443535
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-04-12T08:00:00+00:00",
+   "exit_time": "2025-04-12T20:00:00+00:00",
+   "entry_price": 83724.92,
+   "exit_price": 85545.91,
+   "qty": 0.11004,
+   "comment": "xL",
+   "profit": 194.793771
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-04-12T21:00:00+00:00",
+   "exit_time": "2025-04-13T04:00:00+00:00",
+   "entry_price": 85517.28,
+   "exit_price": 84600.24,
+   "qty": 0.11138,
+   "comment": "xL",
+   "profit": -107.824222
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-04-19T14:00:00+00:00",
+   "exit_time": "2025-04-19T15:00:00+00:00",
+   "entry_price": 85472.53,
+   "exit_price": 85116.45,
+   "qty": 0.28383,
+   "comment": "xL",
+   "profit": -115.591667
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-04-21T01:00:00+00:00",
+   "exit_time": "2025-04-21T14:00:00+00:00",
+   "entry_price": 86625.69,
+   "exit_price": 87876.38,
+   "qty": 0.15976,
+   "comment": "xL",
+   "profit": 191.446699
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-04-21T15:00:00+00:00",
+   "exit_time": "2025-04-21T16:00:00+00:00",
+   "entry_price": 88208.37,
+   "exit_price": 87391.81,
+   "qty": 0.1247,
+   "comment": "xL",
+   "profit": -108.394235
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-04-22T08:00:00+00:00",
+   "exit_time": "2025-04-22T13:00:00+00:00",
+   "entry_price": 88476.82,
+   "exit_price": 90180.49,
+   "qty": 0.11826,
+   "comment": "xL",
+   "profit": 195.13761
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-04-22T14:00:00+00:00",
+   "exit_time": "2025-04-22T21:00:00+00:00",
+   "entry_price": 90236.16,
+   "exit_price": 92010.72,
+   "qty": 0.11573,
+   "comment": "xL",
+   "profit": 199.042399
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-04-22T22:00:00+00:00",
+   "exit_time": "2025-04-24T08:00:00+00:00",
+   "entry_price": 93039.99,
+   "exit_price": 91857.71,
+   "qty": 0.08854,
+   "comment": "xL",
+   "profit": -109.590324
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-04-24T14:00:00+00:00",
+   "exit_time": "2025-04-25T11:00:00+00:00",
+   "entry_price": 92813.82,
+   "exit_price": 94470.27,
+   "qty": 0.12507,
+   "comment": "xL",
+   "profit": 200.145115
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-01T16:00:00+00:00",
+   "exit_time": "2025-05-03T10:00:00+00:00",
+   "entry_price": 96854.31,
+   "exit_price": 96020.14,
+   "qty": 0.12657,
+   "comment": "xL",
+   "profit": -112.904533
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-08T04:00:00+00:00",
+   "exit_time": "2025-05-08T15:00:00+00:00",
+   "entry_price": 99152.79,
+   "exit_price": 100972.86,
+   "qty": 0.11478,
+   "comment": "xL",
+   "profit": 202.016508
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-08T16:00:00+00:00",
+   "exit_time": "2025-05-08T20:00:00+00:00",
+   "entry_price": 100758.08,
+   "exit_price": 102628.69,
+   "qty": 0.11384,
+   "comment": "xL",
+   "profit": 206.004177
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-08T21:00:00+00:00",
+   "exit_time": "2025-05-10T21:00:00+00:00",
+   "entry_price": 102607.79,
+   "exit_price": 103193.43,
+   "qty": 0.10434,
+   "comment": "time-stop",
+   "profit": 54.663688
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-11T00:00:00+00:00",
+   "exit_time": "2025-05-11T00:00:00+00:00",
+   "entry_price": 104809.53,
+   "exit_price": 104089.36,
+   "qty": 0.15147,
+   "comment": "xL",
+   "profit": -118.576724
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-11T11:00:00+00:00",
+   "exit_time": "2025-05-11T14:00:00+00:00",
+   "entry_price": 104644.0,
+   "exit_price": 103844.12,
+   "qty": 0.13489,
+   "comment": "xL",
+   "profit": -116.332702
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-18T16:00:00+00:00",
+   "exit_time": "2025-05-18T17:00:00+00:00",
+   "entry_price": 105518.0,
+   "exit_price": 104902.54,
+   "qty": 0.17342,
+   "comment": "xL",
+   "profit": -117.680412
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-18T23:00:00+00:00",
+   "exit_time": "2025-05-19T01:00:00+00:00",
+   "entry_price": 105928.11,
+   "exit_price": 104915.5,
+   "qty": 0.10424,
+   "comment": "xL",
+   "profit": -112.147968
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-22T03:00:00+00:00",
+   "exit_time": "2025-05-23T12:00:00+00:00",
+   "entry_price": 110471.52,
+   "exit_price": 108801.26,
+   "qty": 0.06252,
+   "comment": "xL",
+   "profit": -108.537335
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-05-26T04:00:00+00:00",
+   "exit_time": "2025-05-27T01:00:00+00:00",
+   "entry_price": 109623.54,
+   "exit_price": 108678.31,
+   "qty": 0.10934,
+   "comment": "xL",
+   "profit": -110.512185
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-05-29T20:00:00+00:00",
+   "exit_time": "2025-05-30T16:00:00+00:00",
+   "entry_price": 105731.74,
+   "exit_price": 103834.81,
+   "qty": 0.1078,
+   "comment": "xS",
+   "profit": 197.711672
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-05-30T17:00:00+00:00",
+   "exit_time": "2025-06-01T16:00:00+00:00",
+   "entry_price": 103898.75,
+   "exit_price": 105004.34,
+   "qty": 0.09427,
+   "comment": "xS",
+   "profit": -110.131958
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-06-08T13:00:00+00:00",
+   "exit_time": "2025-06-09T09:00:00+00:00",
+   "entry_price": 105721.5,
+   "exit_price": 106607.03,
+   "qty": 0.2329,
+   "comment": "xL",
+   "profit": 191.404543
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-06-09T12:00:00+00:00",
+   "exit_time": "2025-06-09T13:00:00+00:00",
+   "entry_price": 107759.21,
+   "exit_price": 107117.75,
+   "qty": 0.16374,
+   "comment": "xL",
+   "profit": -115.587846
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-06-09T18:00:00+00:00",
+   "exit_time": "2025-06-09T21:00:00+00:00",
+   "entry_price": 108337.57,
+   "exit_price": 109911.29,
+   "qty": 0.13202,
+   "comment": "xL",
+   "profit": 199.11855
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-06-09T22:00:00+00:00",
+   "exit_time": "2025-06-10T07:00:00+00:00",
+   "entry_price": 109973.74,
+   "exit_price": 109103.02,
+   "qty": 0.12159,
+   "comment": "xL",
+   "profit": -113.862108
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-06-10T13:00:00+00:00",
+   "exit_time": "2025-06-10T13:00:00+00:00",
+   "entry_price": 109697.75,
+   "exit_price": 108990.86,
+   "qty": 0.14816,
+   "comment": "xL",
+   "profit": -114.453094
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-06-10T21:00:00+00:00",
+   "exit_time": "2025-06-11T12:00:00+00:00",
+   "entry_price": 109960.01,
+   "exit_price": 109014.62,
+   "qty": 0.10957,
+   "comment": "xL",
+   "profit": -110.784297
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-06-16T20:00:00+00:00",
+   "exit_time": "2025-06-16T22:00:00+00:00",
+   "entry_price": 108652.01,
+   "exit_price": 107918.6,
+   "qty": 0.13973,
+   "comment": "xL",
+   "profit": -111.557803
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-06-17T17:00:00+00:00",
+   "exit_time": "2025-06-17T19:00:00+00:00",
+   "entry_price": 103630.67,
+   "exit_price": 104566.87,
+   "qty": 0.10827,
+   "comment": "xS",
+   "profit": -108.124838
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-06-18T11:00:00+00:00",
+   "exit_time": "2025-06-18T14:00:00+00:00",
+   "entry_price": 104266.18,
+   "exit_price": 105088.56,
+   "qty": 0.12194,
+   "comment": "xS",
+   "profit": -107.939632
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-06-20T19:00:00+00:00",
+   "exit_time": "2025-06-21T21:00:00+00:00",
+   "entry_price": 103165.44,
+   "exit_price": 101330.51,
+   "qty": 0.10813,
+   "comment": "xS",
+   "profit": 191.777337
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-06-21T22:00:00+00:00",
+   "exit_time": "2025-06-21T23:00:00+00:00",
+   "entry_price": 101455.61,
+   "exit_price": 102220.91,
+   "qty": 0.13213,
+   "comment": "xS",
+   "profit": -109.192623
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-06-22T14:00:00+00:00",
+   "exit_time": "2025-06-22T16:00:00+00:00",
+   "entry_price": 100865.66,
+   "exit_price": 98813.22,
+   "qty": 0.09747,
+   "comment": "xS",
+   "profit": 194.212517
+  },
+  {
+   "side": "short",
+   "entry_time": "2025-06-22T20:00:00+00:00",
+   "exit_time": "2025-06-22T22:00:00+00:00",
+   "entry_price": 98882.85,
+   "exit_price": 100065.57,
+   "qty": 0.08622,
+   "comment": "xS",
+   "profit": -107.120118
+  },
+  {
+   "side": "long",
+   "entry_time": "2025-06-25T01:00:00+00:00",
+   "exit_time": "2025-06-26T03:00:00+00:00",
+   "entry_price": 106407.34,
+   "exit_price": 108216.07,
+   "qty": 0.11157,
+   "comment": "xL",
+   "profit": 194.616346
+  }
+ ],
+ "other_modes_emulator_only_not_run_on_tradingview": {
+  "1": {
+   "trades": 358,
+   "wins": 128,
+   "losses": 230,
+   "win_rate": 35.754189944134076,
+   "pf": 0.9422015614465784,
+   "net": -1359.213679586027,
+   "net_pct": -13.592136795860268,
+   "commission_paid": 2141.99366678604,
+   "gross_profit": 22157.22921410462,
+   "gross_loss": 23516.442893690648,
+   "margin_calls": 0,
+   "n_entry_orders": 359,
+   "n_rejected_margin": 0,
+   "n_skipped_no_qty": 0,
+   "same_bar_exits": 24,
+   "gap_exits": 0,
+   "time_stops": 19,
+   "bracket_exits": 339,
+   "long_trades": 211,
+   "short_trades": 147,
+   "open_trades": 1,
+   "pending_entry_at_end": 0,
+   "max_leverage_at_fill": 3.054006867693292
+  },
+  "2": {
+   "trades": 326,
+   "wins": 120,
+   "losses": 206,
+   "win_rate": 36.809815950920246,
+   "pf": 1.0195358622550703,
+   "net": 457.44334106427345,
+   "net_pct": 4.574433410642734,
+   "commission_paid": 2049.0371095357195,
+   "gross_profit": 23873.012876294146,
+   "gross_loss": 23415.56953522987,
+   "margin_calls": 0,
+   "n_entry_orders": 327,
+   "n_rejected_margin": 0,
+   "n_skipped_no_qty": 0,
+   "same_bar_exits": 33,
+   "gap_exits": 0,
+   "time_stops": 17,
+   "bracket_exits": 309,
+   "long_trades": 164,
+   "short_trades": 162,
+   "open_trades": 0,
+   "pending_entry_at_end": 1,
+   "max_leverage_at_fill": 3.207079929437416
+  },
+  "3": {
+   "trades": 51,
+   "wins": 13,
+   "losses": 38,
+   "win_rate": 25.49019607843137,
+   "pf": 0.5976827597953459,
+   "net": -1510.6864598430132,
+   "net_pct": -15.10686459843013,
+   "commission_paid": 333.74434394301,
+   "gross_profit": 2244.2768101241018,
+   "gross_loss": 3754.963269967115,
+   "margin_calls": 0,
+   "n_entry_orders": 51,
+   "n_rejected_margin": 0,
+   "n_skipped_no_qty": 0,
+   "same_bar_exits": 8,
+   "gap_exits": 0,
+   "time_stops": 1,
+   "bracket_exits": 50,
+   "long_trades": 19,
+   "short_trades": 32,
+   "open_trades": 0,
+   "pending_entry_at_end": 0,
+   "max_leverage_at_fill": 3.3845421799106346
+  },
+  "4": {
+   "trades": 487,
+   "wins": 164,
+   "losses": 323,
+   "win_rate": 33.67556468172484,
+   "pf": 0.8753541521440984,
+   "net": -3670.0287686395363,
+   "net_pct": -36.70028768639536,
+   "commission_paid": 2973.40132823952,
+   "gross_profit": 25773.621635843403,
+   "gross_loss": 29443.650404482938,
+   "margin_calls": 0,
+   "n_entry_orders": 487,
+   "n_rejected_margin": 0,
+   "n_skipped_no_qty": 0,
+   "same_bar_exits": 56,
+   "gap_exits": 0,
+   "time_stops": 23,
+   "bracket_exits": 464,
+   "long_trades": 241,
+   "short_trades": 246,
+   "open_trades": 0,
+   "pending_entry_at_end": 0,
+   "max_leverage_at_fill": 4.999961846613673
+  }
+ },
+ "generic_engine_cross_check": {
+  "1": {
+   "trades": 358,
+   "net": -1359.3544383418673,
+   "pf": 0.9421980071826436,
+   "win_rate": 35.754189944134076,
+   "commission_paid": 2142.068308493568,
+   "same_trades_as_emulator": true
+  },
+  "2": {
+   "trades": 326,
+   "net": 457.27809125456747,
+   "pf": 1.019528001937256,
+   "win_rate": 36.809815950920246,
+   "commission_paid": 2049.103475996902,
+   "same_trades_as_emulator": true
+  },
+  "3": {
+   "trades": 51,
+   "net": -1510.6934173859195,
+   "pf": 0.597695316720199,
+   "win_rate": 25.49019607843137,
+   "commission_paid": 333.7561069413937,
+   "same_trades_as_emulator": true
+  },
+  "4": {
+   "trades": 487,
+   "net": -3670.070876114387,
+   "pf": 0.8753586233132267,
+   "win_rate": 33.67556468172484,
+   "commission_paid": 2973.5186936296795,
+   "same_trades_as_emulator": true
+  },
+  "5": {
+   "trades": 291,
+   "net": 284.8926400292637,
+   "pf": 1.0147005064642076,
+   "win_rate": 37.11340206185567,
+   "commission_paid": 1633.700405047311,
+   "same_trades_as_emulator": true
+  }
+ },
+ "assumptions_new_in_v2_and_not_yet_checked_against_tradingview": [
+  "the bracket issued with the entry is live for the rest of the entry bar",
+  "loss/profit ticks are measured from the fill price of the entry",
+  "bar_index is 0 on the first bar of the Deep Backtesting range (warm-up ends at bar 1000)"
+ ],
+ "mode5_if_an_assumption_is_wrong": {
+  "bracket_not_live_on_the_entry_bar": {
+   "trades": 286,
+   "net": 264.74782540389083,
+   "pf": 1.0134484297538284,
+   "win_rate": 37.41258741258741,
+   "commission_paid": 1630.640529789792
+  },
+  "levels_from_the_signal_close_not_the_fill": {
+   "trades": 291,
+   "net": 285.220497210074,
+   "pf": 1.0147173091988575,
+   "win_rate": 37.11340206185567,
+   "commission_paid": 1633.7274240049355
+  },
+  "warmup_guard_without_effect": {
+   "trades": 316,
+   "net": 626.9183078415645,
+   "pf": 1.0290274258060734,
+   "same_bar_exits": 28
+  }
+ },
+ "same_script_with_margin_20": {
+  "1": {
+   "trades": 358,
+   "net": -1359.213679586027,
+   "pf": 0.9422015614465784,
+   "margin_calls": 0,
+   "n_rejected_margin": 0
+  },
+  "2": {
+   "trades": 326,
+   "net": 457.44334106427345,
+   "pf": 1.0195358622550703,
+   "margin_calls": 0,
+   "n_rejected_margin": 0
+  },
+  "3": {
+   "trades": 51,
+   "net": -1510.6864598430132,
+   "pf": 0.5976827597953459,
+   "margin_calls": 0,
+   "n_rejected_margin": 0
+  },
+  "4": {
+   "trades": 488,
+   "net": -3669.7133713881967,
+   "pf": 0.8753643742351567,
+   "margin_calls": 1,
+   "n_rejected_margin": 0
+  },
+  "5": {
+   "trades": 291,
+   "net": 284.9487809293093,
+   "pf": 1.0147040619006698,
+   "margin_calls": 0,
+   "n_rejected_margin": 0
+  }
+ },
+ "same_script_without_warmup": {
+  "1": {
+   "trades": 379,
+   "net": -1066.7376027568334,
+   "pf": 0.9583310826079902,
+   "same_bar_exits": 24
+  },
+  "2": {
+   "trades": 350,
+   "net": 116.32240478128142,
+   "pf": 1.00479110714573,
+   "same_bar_exits": 36
+  },
+  "3": {
+   "trades": 56,
+   "net": -1948.058471396124,
+   "pf": 0.5221518434680066,
+   "same_bar_exits": 9
+  },
+  "4": {
+   "trades": 526,
+   "net": -4070.959667440653,
+   "pf": 0.8657498373344115,
+   "same_bar_exits": 61
+  },
+  "5": {
+   "trades": 316,
+   "net": 626.9183078415645,
+   "pf": 1.0290274258060734,
+   "same_bar_exits": 28
+  }
+ }
+}

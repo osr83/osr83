@@ -1,7 +1,16 @@
-pandas
-numpy
-requests
-matplotlib
-pytest
-pyarrow  # Apache-2.0: parquet storage for data/market (btcpro/quant/data.py, scripts/fetch_data.py)
-# Windows / VPS only (read-only bridge): MetaTrader5
+# BTC INTELLIGENCE PRO — متطلبات التشغيل فقط (runtime). مكتبات البحث في requirements-research.txt
+# التثبيت:  python -m pip install -r requirements.txt
+# الحد الأدنى = الإصدار الذي جرت عليه الاختبارات فعلًا (Python 3.13.18 على Linux، 6 ديسمبر 2026).
+# إصدارات أقدم لم تُجرَّب، وWindows لم يُجرَّب بعد. الترخيص مقروء من بيانات الحزمة المثبتة.
+pandas>=3.0.5        # BSD-3-Clause
+numpy>=2.5.3         # BSD-3-Clause (مع مكوّنات مضمّنة متساهلة)
+requests>=2.34.2     # Apache-2.0 — بيانات Binance العامة وTelegram Bot API
+matplotlib>=3.11.2   # ترخيص matplotlib (على نمط PSF) — صورة شارت التوصية
+pyarrow>=26.0.1      # Apache-2.0 — ملفات parquet المحلية في data/market
+pytest>=9.1.1        # MIT — الاختبارات
+
+# اختياري. لا يُثبَّت تلقائيًا، ولم يُشغَّل على جهاز التطوير (فلا حد أدنى مجرَّب له):
+#   keyring      MIT. يحفظ رمز Telegram في مخزن النظام (Windows Credential Manager / macOS Keychain) بدل ملف .env
+#                python -m pip install keyring
+#   MetaTrader5  MIT بحسب PyPI، وتوزيعه ثنائي مغلق من MetaQuotes. Windows فقط. لقراءة حساب Exness عبر الجسر للقراءة فقط
+#                python -m pip install MetaTrader5

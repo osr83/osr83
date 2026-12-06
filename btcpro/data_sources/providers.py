@@ -11,6 +11,14 @@ RULES = {"15m": ("15min", 15), "1h": ("1h", 60), "4h": ("4h", 240), "1D": ("1D",
 WINDOW = {"5m": 600, "15m": 500, "1h": 400, "4h": 300, "1D": 200}
 
 
+def last_closed_price(base5: pd.DataFrame, now) -> float:
+    """آخر سعر معروف عند now من شموع 5 دقائق: إغلاق آخر شمعة انتهت (لا إغلاق الشمعة الجارية، فهو سعر من المستقبل)."""
+    end = base5.index.searchsorted(pd.Timestamp(now) - pd.Timedelta(minutes=5), side="right")
+    if end <= 0:
+        raise ValueError("لا شمعة مغلقة قبل هذا الوقت")
+    return float(base5["close"].iloc[end - 1])
+
+
 def build_frames(base5: pd.DataFrame, now: pd.Timestamp, _cache: dict | None = None) -> dict:
     """يُمرَّر _cache لإعادة استعمال التجميع المسبق (أسرع بكثير في المحاكاة). شموع مغلقة فقط."""
     now = pd.Timestamp(now)
@@ -46,7 +54,7 @@ class SyntheticProvider:
         self._c = {"5m": self.base, **{k: resample(self.base, r) for k, (r, _) in RULES.items()}}
 
     def frames(self, now): return build_frames(self.base, now, self._c)
-    def last_price(self, now): f = self.base[self.base.index <= pd.Timestamp(now)]; return float(f["close"].iloc[-1])
+    def last_price(self, now): return last_closed_price(self.base, now)
 
 
 class CSVProvider:
@@ -61,13 +69,15 @@ class CSVProvider:
         self._c = {"5m": self.base, **{k: resample(self.base, r) for k, (r, _) in RULES.items()}}
 
     def frames(self, now): return build_frames(self.base, now, self._c)
-    def last_price(self, now): return float(self.base[self.base.index <= pd.Timestamp(now)]["close"].iloc[-1])
+    def last_price(self, now): return last_closed_price(self.base, now)
 
 
 class BinancePublicProvider:
     """بيانات سوق عامة بلا مفتاح من data-api.binance.vision (المسارات نفسها في api.binance.com/api/v3، قراءة فقط).
     - شموع مغلقة فقط: الشمعة تُعد مغلقة بساعة Binance نفسها (ساعة الجهاز + فرق مقيس) مع هامش أمان،
       فلا تدخل شمعة قيد التشكل قرارًا حتى لو كانت ساعة الجهاز متقدمة.
+    - إن تعذر قياس الفرق (‎/time‎ لا يرد) فلا ثقة بساعة الجهاز: تُحذف آخر شمعة في كل رد، لأن رد ‎/klines‎
+      ينتهي دائمًا بالشمعة الجارية بساعة المنصة نفسها.
     - هذه أسعار BTCUSDT في Binance وليست أسعار Exness. تصلح مرجعًا للمطابقة وللتداول الورقي التجريبي فقط."""
     name = "binance-public"
     API = "https://data-api.binance.vision/api/v3"
@@ -96,7 +106,8 @@ class BinancePublicProvider:
     def clock_skew_s(self, refresh: bool = False) -> float:
         """ساعة Binance ناقص ساعة هذا الجهاز بالثواني (موجب = ساعة الجهاز متأخرة). تُقاس ثم تُحدَّث كل نصف ساعة.
         دقة التقدير ± نصف زمن الرد؛ إن كان الرد بطيئًا (اتصال بارد) يُعاد القياس مرة ويُعتمد الأسرع.
-        عند فشل القياس تبقى آخر قيمة (أو صفر) كي لا يتوقف جلب الأسعار بسببه."""
+        عند فشل القياس تبقى آخر قيمة مقيسة. إن لم تُقَس قط يبقى skew_s = None ويُعاد صفر هنا، وframes() تحذف
+        عندها آخر شمعة في كل رد بدل الوثوق بساعة الجهاز."""
         now = self.clock()
         if refresh or self._skew_at is None or now - self._skew_at > self.SKEW_TTL_S:
             try:
@@ -120,13 +131,15 @@ class BinancePublicProvider:
 
     def frames(self, now):
         ex_now = pd.Timestamp(now) + pd.Timedelta(seconds=self.clock_skew_s() - self.CLOSE_MARGIN_S)
+        trusted = self.skew_s is not None                # فرق الساعة مقيس فعلًا؟ إن لا: قاعدة بلا ساعة (حذف آخر شمعة)
         out = {}
         for k, interval in self.TF.items():
             tf = pd.Timedelta(minutes=self.MIN[k])
             df = self._cache.get(k)
             # يُعاد الجلب فقط حين تُغلق شمعة جديدة لهذا الإطار (يقلل الطلبات من 5 إلى نحو 1 في الدورة)
             if df is None or len(df) == 0 or ex_now >= df.index[-1] + 2 * tf:
-                df = closed_only(self._klines(interval), self.MIN[k], ex_now)
+                raw = self._klines(interval)
+                df = closed_only(raw if trusted else raw.iloc[:-1], self.MIN[k], ex_now)
                 self._cache[k] = df
             out[k] = df[df.index + tf <= ex_now]
         return out
@@ -148,12 +161,14 @@ class BinancePublicProvider:
 
 
 class MT5Provider:
-    """أسعار Exness الفعلية عبر جسر القراءة فقط. شموع MT5 مبنية على سعر Bid."""
+    """أسعار Exness الفعلية عبر جسر القراءة فقط. شموع MT5 مبنية على سعر Bid.
+    شموع مغلقة فقط بقاعدة لا تعتمد على ساعة الجهاز: copy_rates_from_pos(…, 0, n) ينتهي دائمًا بالشمعة الجارية،
+    فتُحذف آخر شمعة في كل رد. فحص ساعة الجهاز يبقى حاجزًا إضافيًا فوقها (ساعة متأخرة تؤخر شمعة ولا تدخل جارية)."""
     name = "exness-mt5"
     def __init__(self, bridge): self.b = bridge; self.last_tick: dict | None = None
     def frames(self, now):
         mins = {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "1D": 1440}
-        return {k: closed_only(self.b.rates(k, 500), m, pd.Timestamp(now)) for k, m in mins.items()}
+        return {k: closed_only(self.b.rates(k, 500).iloc[:-1], m, pd.Timestamp(now)) for k, m in mins.items()}
     def tick(self) -> dict:
         self.last_tick = self.b.tick(); return self.last_tick
     def last_price(self, now): t = self.tick(); return (t["bid"] + t["ask"]) / 2

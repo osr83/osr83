@@ -1,13 +1,27 @@
 """محرك التوصيات الحتمي (بلا نموذج لغوي). يرفض (WAIT) عند أي فيتو.
-البيانات: frames = {'5m','15m','1h','4h','1D'} DataFrames مغلقة الشموع فقط."""
+البيانات: frames = {'5m','15m','1h','4h','1D'} DataFrames مغلقة الشموع فقط.
+
+المخاطرة تُحسب من أسوأ طرف في منطقة الدخول المعلنة (أعلاها للشراء، أدناها للبيع): اللوت، الخسارة عند الوقف، أرباح
+الأهداف وR:R، ورفض الحد الأدنى للوت. المتابعة الورقية تفعّل الدخول عند ذلك الطرف، فلا تتجاوز الخسارة المسجَّلة عند
+الوقف ما طُبع في التوصية ولا 1% من الرصيد (شاملة السبريد والعمولة).
+
+كل رفض يحمل رمزًا إنجليزيًا ثابتًا (Recommendation.veto_codes) بجانب النص العربي (vetoes). الرموز نوعان:
+- "لا إعداد" (NO_SETUP_CODES): بيانات، اتجاه، إرهاق، توافق، وقف واسع. المحرك يتوقف عندها.
+- "إعداد وُجد ثم رُفض" (REFUSAL_CODES): أخبار، حواجز الخسارة، سبريد، إدارة المخاطر. لا توقف الفحص: يُكمل المحرك
+  بناء الإعداد الفني ويضعه في Recommendation.candidate (اتجاه، منطقة دخول، وقف، أهداف، اللوت الذي تسمح به قاعدة
+  المخاطرة، خسارة أقل لوت) كي يُسجَّل ما كان سيصدر. القرار في الحالتين WAIT."""
 from __future__ import annotations
+import math
 from datetime import datetime, timedelta
 import pandas as pd
 from .config import Account
 from .indicators import ema, rsi, atr, adx
 from .structure import market_structure, liquidity_sweep, fair_value_gaps, order_block
-from .risk import lot_size, trade_economics, RiskGuard
-from .recommendation import Recommendation
+from .config import MAX_RISK_PCT
+from .risk import lot_size, loss_per_lot, trade_economics, RiskGuard
+from .recommendation import (DAILY_OPPOSES, DATA_INSUFFICIENT, DATA_STALE, EXHAUSTION, LOW_CONFLUENCE, NEWS, PRICE_MOVED,
+                             RISK_GUARD, RISK_LEVERAGE, RISK_MARGIN, RISK_MIN_LOT, SPREAD_TOO_WIDE, STOP_INVALID,
+                             STOP_TOO_WIDE, TREND_DISAGREE, Recommendation)
 
 TF_MIN = {"5m": 5, "15m": 15, "1h": 60, "4h": 240, "1D": 1440}
 R_MULTS = (1.0, 2.0, 3.0)
@@ -21,6 +35,20 @@ def trend_of(df: pd.DataFrame) -> int:
     return 1 if s >= 2 else -1 if s <= -2 else 0
 
 
+def sizing_code(sz) -> str:
+    """رمز رفض إدارة المخاطر مأخوذ من حقول Sizing نفسها لا من نصها:
+    خسارة مسجّلة على رفض = خسارة أقل لوت تجاوزت المسموح (RISK_MIN_LOT)؛ مخاطرة محسوبة بلا خسارة = حد الرافعة الفعلية
+    (RISK_LEVERAGE)؛ غير ذلك = الهامش المطلوب (RISK_MARGIN). الاختبارات تثبّت هذا التطابق مع btcpro/risk.py.
+    رفض يحمل رمزه الصريح (Sizing.code، مثل RISK_PCT_INVALID لنسبة مخاطرة خارج القاعدة) يُعاد رمزه كما هو."""
+    if getattr(sz, "code", ""):
+        return sz.code
+    if sz.loss_at_sl > 0:
+        return RISK_MIN_LOT
+    if sz.risk_usd_target > 0:
+        return RISK_LEVERAGE
+    return RISK_MARGIN
+
+
 def analyze(frames: dict, acct: Account, now: datetime, last_price: float, *, guard: RiskGuard | None = None,
             events: list | None = None, price_source: str = "TradingView", risk_pct: float | None = None,
             rec_id: str | None = None) -> Recommendation:
@@ -28,37 +56,41 @@ def analyze(frames: dict, acct: Account, now: datetime, last_price: float, *, gu
     rid = rec_id or now.strftime("%Y%m%d-%H%M%S")
     rec = Recommendation(id=rid, ts=now, decision="WAIT", symbol=acct.symbol, price=last_price,
                          price_source=price_source, price_time=now)
-    veto, reasons = rec.vetoes, rec.reasons
+    reasons = rec.reasons
 
-    # ---- فيتو البيانات القديمة
-    for tf in ("15m", "1h"):
+    # ---- بيانات غير كافية أو قديمة: لا تحليل. يشمل كل إطار يدخل القرار: 15m و1h و4h (الاتجاه والإرهاق)،
+    #      واليومي حين يُستعمل (أكثر من 55 شمعة). إطار ناقص أو فارغ = انتظار برمز، لا استثناء.
+    stale = lambda df, tf: now_ts - (df.index[-1] + pd.Timedelta(minutes=TF_MIN[tf])) > pd.Timedelta(minutes=2 * TF_MIN[tf])
+    for tf in ("15m", "1h", "4h"):
         df = frames.get(tf)
         if df is None or len(df) < 60:
-            veto.append(f"بيانات {tf} غير كافية"); return rec
-        if now_ts - (df.index[-1] + pd.Timedelta(minutes=TF_MIN[tf])) > pd.Timedelta(minutes=2 * TF_MIN[tf]):
-            veto.append(f"بيانات {tf} قديمة: آخر شمعة {df.index[-1]}"); return rec
-    # ---- أخبار عالية التأثير
+            rec.veto(DATA_INSUFFICIENT, f"بيانات {tf} غير كافية"); return rec
+        if stale(df, tf):
+            rec.veto(DATA_STALE, f"بيانات {tf} قديمة: آخر شمعة {df.index[-1]}"); return rec
+    f1d = frames.get("1D")
+    use_1d = f1d is not None and len(f1d) > 55
+    if use_1d and stale(f1d, "1D"):
+        rec.veto(DATA_STALE, f"بيانات 1D قديمة: آخر شمعة {f1d.index[-1]}"); return rec
+    # ---- أخبار عالية التأثير وحواجز الخسارة: ترفض التوصية لكنها لا تنفي وجود الإعداد الفني، فيستمر الفحص بعدها
     for ev in events or []:
         dt = (ev["time"] - now).total_seconds() / 60
         if -30 <= dt <= 60:
             rec.news.append(f"{ev['title']} بعد {dt:.0f} دقيقة" if dt >= 0 else f"{ev['title']} قبل {-dt:.0f} دقيقة")
     if rec.news:
-        veto.append("حدث اقتصادي عالي التأثير قريب: لا دخول قبله بساعة ولا بعده بنصف ساعة")
-    # ---- حواجز الخسارة
+        rec.veto(NEWS, "حدث اقتصادي عالي التأثير قريب: لا دخول قبله بساعة ولا بعده بنصف ساعة")
     if guard is not None:
         ok, why = guard.allowed(now.strftime("%Y-%m-%d"))
-        if not ok: veto.append(why)
+        if not ok: rec.veto(RISK_GUARD, why)
 
+    # ---- الاتجاه
     f15, f1h, f4h = frames["15m"], frames["1h"], frames["4h"]
-    f1d = frames.get("1D")
-    t4, t1, td = trend_of(f4h), trend_of(f1h), trend_of(f1d) if f1d is not None and len(f1d) > 55 else 0
+    t4, t1, td = trend_of(f4h), trend_of(f1h), trend_of(f1d) if use_1d else 0
     side_n = t4 if t4 == t1 else 0
     if side_n == 0:
-        veto.append("اتجاه 4h و1h غير متفقين أو عرضي: لا توصيات عكس الاتجاه")
-    if veto: return rec
+        rec.veto(TREND_DISAGREE, "اتجاه 4h و1h غير متفقين أو عرضي: لا توصيات عكس الاتجاه"); return rec
     side = "BUY" if side_n > 0 else "SELL"
     if td == -side_n:
-        veto.append("الاتجاه اليومي يعاكس الإطارين 4h/1h"); return rec
+        rec.veto(DAILY_OPPOSES, "الاتجاه اليومي يعاكس الإطارين 4h/1h"); return rec
 
     a15 = float(atr(f15).iloc[-1]); c15 = f15["close"]; px = float(c15.iloc[-1])
     ms15 = market_structure(f15)
@@ -71,7 +103,7 @@ def analyze(frames: dict, acct: Account, now: datetime, last_price: float, *, gu
 
     # إرهاق الاتجاه: بيع بعد تشبع بيعي شديد أو شراء بعد تشبع شرائي شديد
     if (side == "SELL" and rsi4h < 30) or (side == "BUY" and rsi4h > 70):
-        veto.append(f"إرهاق: RSI(4h)={rsi4h:.0f} يرفع خطر الارتداد ضد الصفقة"); return rec
+        rec.veto(EXHAUSTION, f"إرهاق: RSI(4h)={rsi4h:.0f} يرفع خطر الارتداد ضد الصفقة"); return rec
 
     near = lambda lo, hi: lo - 0.25 * a15 <= px <= hi + 0.25 * a15
     conf = {
@@ -87,7 +119,7 @@ def analyze(frames: dict, acct: Account, now: datetime, last_price: float, *, gu
     reasons += [k for k, v in conf.items() if v]
     rec.score = score + 2
     if score < 3:
-        veto.append(f"توافق الإشارات غير كافٍ ({score}/6 على 15m)"); rec.reasons = reasons; return rec
+        rec.veto(LOW_CONFLUENCE, f"توافق الإشارات غير كافٍ ({score}/6 على 15m)"); return rec
     rec.quality = "عالية" if score >= 5 else "متوسطة"
 
     # ---- الوقف والأهداف
@@ -97,23 +129,58 @@ def analyze(frames: dict, acct: Account, now: datetime, last_price: float, *, gu
     else:
         stop = max(sw if sw else px + 1.2 * a15, px + 1.0 * a15) + 0.3 * a15
     dist = abs(px - stop)
+    if not (math.isfinite(dist) and dist > 0):
+        rec.veto(STOP_INVALID, "تعذر حساب وقف خسارة صالح (ATR غير متاح)"); return rec
     if dist > 3.0 * a15:
-        veto.append(f"وقف الخسارة واسع ({dist:,.0f}$ > 3×ATR)"); return rec
-    if acct.spread > 0.1 * dist:
-        veto.append(f"السبريد {acct.spread} يتجاوز 10% من مسافة الوقف"); return rec
-    sz = lot_size(acct, px, stop, risk_pct)
-    if not sz.ok:
-        veto.append("رفض إدارة المخاطر: " + sz.reason); return rec
+        rec.veto(STOP_TOO_WIDE, f"وقف الخسارة واسع ({dist:,.0f}$ > 3×ATR)"); return rec
 
+    # ---- من هنا يوجد إعداد فني كامل. ما يليه أحكام تنفيذ ومخاطر: تُجمع كلها ولا تُخفي الإعداد.
     tps = [px + (m * dist if side == "BUY" else -m * dist) for m in R_MULTS]
-    eco = trade_economics(acct, side, px, stop, tps, sz.lot)
+    entry_lo, entry_hi = px - 0.25 * a15, px + 0.25 * a15
+    fill = entry_hi if side == "BUY" else entry_lo       # أسوأ دخول داخل المنطقة المعلنة: عليه تُحسب المخاطرة كلها
+    risk_dist = abs(fill - stop)
+    if acct.spread > 0.1 * dist:
+        rec.veto(SPREAD_TOO_WIDE, f"السبريد {acct.spread} يتجاوز 10% من مسافة الوقف")
+    # السعر الحي تجاوز الوقف أو الهدف الأول: المستويات مبنية على إغلاق آخر شمعة 15m ولم تعد صالحة للسعر الحالي
+    live = float(last_price) if last_price is not None else float("nan")
+    if not math.isfinite(live) or live <= 0:
+        rec.veto(PRICE_MOVED, "السعر الحي غير متاح: لا توصية بلا سعر حالي صالح")
+    elif (live <= stop or live >= tps[0]) if side == "BUY" else (live >= stop or live <= tps[0]):
+        past = "وقف الخسارة" if ((live <= stop) if side == "BUY" else (live >= stop)) else "الهدف الأول"
+        rec.veto(PRICE_MOVED, f"السعر الحي {live:,.2f} تجاوز {past} للإعداد المبني على إغلاق 15m ({px:,.2f}): فات الدخول")
+    sz = lot_size(acct, fill, stop, risk_pct)
+    if not sz.ok:
+        rec.veto(sizing_code(sz), "رفض إدارة المخاطر: " + sz.reason)
+    if rec.veto_codes:                                   # إعداد وُجد ثم رُفض: يُسجَّل ما كان سيصدر، والقرار WAIT
+        lpl = loss_per_lot(acct, fill, stop)
+        rp = acct.risk_pct if risk_pct is None else risk_pct
+        rp = min(rp, MAX_RISK_PCT) if isinstance(rp, (int, float)) and math.isfinite(rp) and rp > 0 else 0.0
+        risk_usd = acct.balance * rp                     # هدف المخاطرة ضمن القاعدة (حتى 1%) مهما كانت القيمة المُدخلة
+        min_loss = acct.min_lot * lpl
+        rec.candidate = {
+            "side": side, "entry_lo": entry_lo, "entry_hi": entry_hi, "px": px, "fill_px": fill, "sl": stop, "tps": tps,
+            "stop_dist": risk_dist,                      # مسافة الوقف من أسوأ طرف في منطقة الدخول (تُحسب عليها المخاطرة)
+            "score": rec.score, "quality": rec.quality, "risk_target_usd": risk_usd,
+            "lot_needed": risk_usd / lpl if lpl > 0 else 0.0,            # اللوت الذي تسمح به قاعدة المخاطرة (قبل التقريب للأسفل)
+            "min_lot": acct.min_lot, "min_lot_loss_usd": min_loss,       # خسارة أقل لوت عند الوقف (سبريد وعمولة ضمنًا)
+            "min_lot_risk_pct": (min_loss / acct.balance) if acct.balance > 0 else None,
+            "lot": sz.lot if sz.ok else 0.0, "refused_by": list(dict.fromkeys(rec.veto_codes)), "hypothetical": True}
+        return rec
+
+    eco = trade_economics(acct, side, fill, stop, tps, sz.lot)
     rec.decision, rec.trade_type = side, "يومية قصيرة المدى (Day/Scalp)"
-    rec.entry_lo, rec.entry_hi = px - 0.25 * a15, px + 0.25 * a15
+    rec.entry_lo, rec.entry_hi = entry_lo, entry_hi
     rec.sl, rec.tps, rec.lot = stop, tps, sz.lot
     rec.loss_usd, rec.profit_usd, rec.rr = eco.loss_at_sl, eco.profit_at_tp, eco.rr
     rec.usd_per_point = sz.lot * acct.contract_size
     rec.cost_usd = (acct.spread * acct.contract_size + acct.commission_per_lot) * sz.lot
     rec.valid_until = now + timedelta(minutes=60)
-    rec.confirm = [f"إغلاق شمعة 5m في اتجاه الصفقة داخل منطقة الدخول", "تحقق من سعر Exness الفعلي (فرق ≤ 0.1%) قبل الدخول"]
-    rec.cancel = [f"كسر {stop:,.2f} قبل الدخول", "اقتراب حدث اقتصادي عالي التأثير", "مرور ساعة دون تفعيل", "انعكاس بنية 15m (CHoCH)"]
+    # النص يصف ما تطبّقه المتابعة الورقية فعلًا (btcpro/ledger.py وbtcpro/monitor.py)، لا أكثر.
+    rec.confirm = ["المتابعة الورقية تفعّل الدخول عند أول تداول داخل منطقة الدخول بعد الإصدار، وتحسبه عند أسوأ طرف فيها",
+                   "تحقق من سعر Exness الفعلي (فرق ≤ 0.1%) قبل أي قرار"]
+    rec.cancel = [f"كسر {stop:,.2f} قبل الدخول", "مرور ساعة دون تفعيل"]
+    if events is None:                                   # لا تقويم متصل: لا فيتو أخبار ولا إلغاء بسببها، ويُقال ذلك صراحة
+        rec.confirm.append("لا تقويم اقتصادي متصل بالمراقب: فيتو الأخبار غير مفعّل. راجع الأحداث عالية التأثير بنفسك قبل أي قرار")
+    else:
+        rec.cancel.insert(1, "اقتراب حدث اقتصادي عالي التأثير (قبله بساعة) والتوصية لم تتفعّل")
     return rec

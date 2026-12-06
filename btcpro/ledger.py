@@ -5,6 +5,14 @@
 لا نقل لوقف الخسارة تلقائيًا إلا إذا فُعّلت be_after_tp1 بعد اختبار القاعدة.
 الربح/الخسارة صافٍ دائمًا: يُخصم السبريد والعمولة في الرابحة والخاسرة.
 
+قواعد المتابعة على الشموع (الأسوأ أولًا، ولا شيء قبل الإصدار):
+- شمعة فُتحت قبل إصدار التوصية لا تُحسب لها أبدًا (حركتها سبقت التوصية).
+- الصلاحية أولًا: شمعة تنتهي بعد valid_until لا تفعّل الدخول؛ التوصية تنتهي EXPIRED.
+- شمعة تداولت داخل منطقة الدخول = دخول عند أسوأ طرف في المنطقة. في شمعة الدخول نفسها لا يُحسب إلا الوقف
+  (دخول ثم وقف = خسارة كاملة CLOSED_SL)، والأهداف تبدأ من الشمعة التالية.
+- CANCELLED فقط حين يُكسر الوقف دون أن تتداول الشمعة داخل منطقة الدخول.
+- فجوة تتجاوز الوقف (الشمعة كلها بعده): الخروج عند أفضل سعر في الشمعة لا عند سعر الوقف (خسارة أكبر من المخططة).
+
 النزاهة (التداول الورقي لا قيمة له إن أمكن تجميله):
 1. recs: محفزات SQLite تمنع DELETE، وتمنع UPDATE لأعمدة الإشارة (الاتجاه، منطقة الدخول، الوقف، الأهداف، اللوت،
    وقت الإصدار، الصلاحية، الاستراتيجية). يُسمح فقط بحقول الحالة/النتيجة، وبانتقالات حالة صحيحة، والحالة النهائية نهائية.
@@ -219,29 +227,41 @@ class Ledger:
     def open_recs(self):
         return self.db.execute("select * from recs where status in ('PENDING','ACTIVE','TP1','TP2')").fetchall()
 
-    def update(self, bar_high: float, bar_low: float, now: datetime) -> list[dict]:
-        """يغذّى بأعلى/أدنى سعر منذ آخر تحديث. يعيد قائمة أحداث للإرسال. الأسوأ أولًا (SL قبل TP في نفس الشمعة)."""
+    def update(self, bar_high: float, bar_low: float, now: datetime, *, bar_end: datetime | None = None) -> list[dict]:
+        """يغذّى بأعلى/أدنى سعر شمعة واحدة. يعيد قائمة أحداث للإرسال. الأسوأ أولًا (الوقف قبل الهدف في الشمعة نفسها).
+        now: وقت فتح الشمعة (تُختم به الأحداث). bar_end: وقت نهايتها؛ حين يُمرَّر (المراقب يمرره دائمًا) تُتخطى لكل
+        توصية الشموع التي فُتحت قبل إصدارها، وتنتهي الصلاحية إذا انتهت الشمعة بعد valid_until. بلا bar_end يُعامل now
+        كلحظة واحدة: الصلاحية تنتهي عند now >= valid_until."""
         out = []
+        hi, lo = float(bar_high), float(bar_low)
         for r in self.open_recs():
             buy = r["side"] == "BUY"; st = r["status"]; rid = r["id"]
             sl = r["sl"]
+            if bar_end is not None and now < datetime.fromisoformat(r["ts"]):
+                continue                                          # شمعة فُتحت قبل الإصدار: لا تدخل ولا توقف ولا تحقق هدفًا
             if st == "PENDING":
-                if (buy and bar_low <= sl) or (not buy and bar_high >= sl):
-                    self._set(rid, "CANCELLED", now); out.append(self._e(rid, now, "CANCELLED", sl, "كُسر الوقف قبل الدخول")); continue
-                if now > datetime.fromisoformat(r["valid_until"]):
-                    self._set(rid, "EXPIRED", now); out.append(self._e(rid, now, "EXPIRED", bar_low, "انتهت الصلاحية دون تفعيل")); continue
-                if bar_low <= r["entry_hi"] and bar_high >= r["entry_lo"]:
-                    ep = min(max(r["entry_hi"] if buy else r["entry_lo"], bar_low), bar_high)
-                    self.db.execute("update recs set status='ACTIVE', entry_price=? where id=?", (ep, rid))
-                    out.append(self._e(rid, now, "ENTRY", ep, "تفعّل الدخول")); st = "ACTIVE"
-                else:
+                vu = datetime.fromisoformat(r["valid_until"])
+                if (bar_end > vu) if bar_end is not None else (now >= vu):
+                    when = max(now, vu)
+                    self._set(rid, "EXPIRED", when); out.append(self._e(rid, when, "EXPIRED", None, "انتهت الصلاحية دون تفعيل")); continue
+                stop_hit = (lo <= sl) if buy else (hi >= sl)
+                if not (lo <= r["entry_hi"] and hi >= r["entry_lo"]):  # لم تتداول الشمعة داخل منطقة الدخول
+                    if stop_hit:
+                        self._set(rid, "CANCELLED", now); out.append(self._e(rid, now, "CANCELLED", sl, "كُسر الوقف قبل الدخول"))
                     continue
-            ep = self.db.execute("select entry_price from recs where id=?", (rid,)).fetchone()[0]
+                ep = min(max(r["entry_hi"] if buy else r["entry_lo"], lo), hi)     # أسوأ طرف في المنطقة، ضمن مدى الشمعة
+                self.db.execute("update recs set status='ACTIVE', entry_price=? where id=?", (ep, rid))
+                out.append(self._e(rid, now, "ENTRY", ep, "تفعّل الدخول"))
+                if stop_hit:                                      # دخول ثم وقف في الشمعة نفسها: خسارة كاملة، لا "ملغاة"
+                    self._close(rid, now, sl, "SL", out)
+                continue                                          # في شمعة الدخول لا تُحسب الأهداف (قد تكون سبقت الدخول)
+            ep = r["entry_price"]
             cur_sl = ep if (self.be and st in ("TP1", "TP2")) else sl
-            if (buy and bar_low <= cur_sl) or (not buy and bar_high >= cur_sl):
-                self._close(rid, now, cur_sl, "SL" if cur_sl == sl else "BE", out); continue
+            if (buy and lo <= cur_sl) or (not buy and hi >= cur_sl):
+                px = min(cur_sl, hi) if buy else max(cur_sl, lo)  # فجوة تتجاوز الوقف: أفضل سعر في الشمعة، وهو أسوأ من الوقف
+                self._close(rid, now, px, "SL" if cur_sl == sl else "BE", out); continue
             for lvl, name in (("tp1", "TP1"), ("tp2", "TP2"), ("tp3", "TP3")):
-                hit = (buy and bar_high >= r[lvl]) or (not buy and bar_low <= r[lvl])
+                hit = (buy and hi >= r[lvl]) or (not buy and lo <= r[lvl])
                 order = {"ACTIVE": 0, "TP1": 1, "TP2": 2}.get(st, 3)
                 if hit and {"tp1": 0, "tp2": 1, "tp3": 2}[lvl] >= order:
                     if name == "TP3":
@@ -264,7 +284,8 @@ class Ledger:
         if upp:
             pnl = move * upp - cost                       # صافٍ: يخصم السبريد/العمولة في الربح والخسارة
         else:                                             # توصية بلا بيانات تكلفة: تقدير محافظ
-            risk0 = abs(ep - r["sl"]); pnl = (move / risk0 if risk0 else 0) * r["loss_usd"] if why != "SL" else -r["loss_usd"]
+            risk0 = abs(ep - r["sl"]); pnl = (move / risk0 if risk0 else 0) * r["loss_usd"]
+            if why == "SL": pnl = min(pnl, -r["loss_usd"])    # الوقف: الخسارة المخططة على الأقل، وأكثر عند فجوة
         mult = pnl / r["loss_usd"] if r["loss_usd"] else 0.0   # R صافٍ نسبةً إلى المخاطرة المخططة
         status = {"SL": "CLOSED_SL", "BE": "CLOSED_BE", "TP3": "CLOSED_TP3", "MANUAL": "CLOSED_MANUAL"}[why]
         self.db.execute("update recs set status=?, exit_price=?, pnl=?, r_mult=?, closed_ts=? where id=?",

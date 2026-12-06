@@ -253,3 +253,60 @@ def test_report_is_delivered_intact_through_telegram_markdown(db, tmp_path, monk
             assert tg.send(txt)
             assert mk.sent[-1]["parse_mode"] == "Markdown" and mk.sent[-1]["rendered"] == txt.replace("*", "")
         assert [s for _, s in mk.calls] == [200, 200]
+
+
+# ------------------------------------------------------------------ الرموز في التقارير، وحالة المشغّل، والتذييل
+def test_rejections_group_by_stable_code_when_rows_carry_codes(tmp_path):
+    """صف يحمل extra.veto_codes يُجمَّع برمزه (ويُعرض بوصفه العربي الثابت) مهما اختلفت صياغة النص وأرقامه."""
+    path = tmp_path / "ledger.db"; L = build(path); t = datetime(2026, 12, 5, 8, 0, tzinfo=UTC); m = lambda n: timedelta(minutes=n)
+    kw = dict(decision="WAIT", outcome="REJECTED", rejected=True, setup={"side": "SELL"})
+    L.record_decision(t + m(15), vetoes=["رفض إدارة المخاطر: الحد الأدنى للوت 0.01 يعني خسارة 1.06$"], extra={"veto_codes": ["RISK_MIN_LOT"]}, **kw)
+    L.record_decision(t + m(30), vetoes=["صياغة أخرى تمامًا للسبب نفسه (9.0% > 1.0%)"], extra={"veto_codes": ["RISK_MIN_LOT"]}, **kw)
+    L.record_decision(t + m(45), vetoes=["خبر", "رفض"], extra={"veto_codes": ["NEWS", "RISK_MIN_LOT", "NEWS"]}, **kw)
+    L.record_decision(t + m(50), vetoes=["بوابة السعر: تيك قديم"], extra={"veto_codes": ["PRICE_GATE"]}, decision="WAIT", outcome="PRICE_GATE", rejected=True)
+    L.record_decision(t + m(55), vetoes=["المخاطرة: صف قديم بلا رموز"], **kw)                                  # قبل الرموز: يُجمَّع بمطلع النص
+    L.record_decision(t + m(58), outcome="WAIT", vetoes=["اتجاه"], extra={"veto_codes": ["TREND_DISAGREE"]})    # انتظار عادي: لا يُعدّ
+    L.record_decision(t - timedelta(days=3), vetoes=["قديم"], extra={"veto_codes": ["SPREAD_TOO_WIDE"]}, **kw)  # خارج الفترة
+    L.db.close()
+    s = period_stats(path, datetime(2026, 12, 4, 20, 0, tzinfo=UTC), datetime(2026, 12, 5, 20, 0, tzinfo=UTC))
+    assert s["rejected_codes"] == {"RISK_MIN_LOT": 3, "NEWS": 1, "PRICE_GATE": 1}                              # رمز مكرر في صف واحد يُعدّ مرة
+    assert s["rejected"]["count"] == 5 and set(s["rejected"]) == {"count", "reasons", "note"}
+    assert s["rejected"]["reasons"][0] == (reports.VETO_AR["RISK_MIN_LOT"], 3) and len(s["rejected"]["reasons"]) == 3
+    txt = daily_report(path, NOW)
+    assert "الفرص المرفوضة (سجل القرارات): 5" in txt and "• أقل لوت يتجاوز المخاطرة المسموحة (3)" in txt
+    assert "TREND_DISAGREE" not in txt and "اتجاه 4h" not in txt and "السبريد واسع" not in txt
+    old = period_stats(path, datetime(2026, 12, 1, 20, 0, tzinfo=UTC), datetime(2026, 12, 2, 20, 0, tzinfo=UTC))
+    assert old["rejected_codes"] == {"SPREAD_TOO_WIDE": 1} and old["rejected"]["count"] == 1
+    assert reports._codes(None) == [] and reports._codes("not json veto_codes") == [] and reports._codes('{"veto_codes": "x"}') == []
+    assert reports._codes('{"veto_codes": ["A", "A", "", "B"]}') == ["A", "B"]
+
+
+def test_send_due_reports_with_callers_state_keys_and_footer(db, tmp_path):
+    """نمط المشغّل: الحالة قاموس يملكه المستدعي (لا ملف report_state)، والتذييل يلحق بصمة السجل باليومي والأسبوعي معًا."""
+    st = {"alerts_on": True, "last_daily": None, "last_weekly": None}; box = []; ok = [True]; kinds = []
+    def send(text): box.append(text); return ok[0]
+    def footer(kind): kinds.append(kind); return f"\n\nبصمة الرأس: D7:abc ({kind})"
+    missing = tmp_path / "never" / "report_state.json"
+    run = lambda now: reports.send_due_reports(db, send, now, state_path=missing, state=st, keys=("last_daily", "last_weekly"), footer=footer)
+    before = sha(db)
+    assert run(NOW - timedelta(minutes=1)) == [] and box == [] and kinds == []
+    ok[0] = False
+    assert run(NOW) == [] and st["last_daily"] is None and len(box) == 1                     # لم يصل: لا يُعلَّم
+    ok[0] = True
+    assert run(NOW) == ["daily"] and st == {"alerts_on": True, "last_daily": "2026-12-05", "last_weekly": None}
+    assert box[-1].startswith("📊 *التقرير اليومي*") and box[-1].endswith("بصمة الرأس: D7:abc (daily)")
+    assert daily_report(db, NOW) in box[-1] and run(NOW + timedelta(minutes=5)) == []
+    sunday = NOW + timedelta(days=1)
+    assert run(sunday) == ["daily", "weekly"] and st["last_weekly"] == "2026-12-06" == st["last_daily"]
+    assert box[-1].endswith("(weekly)") and weekly_report(db, sunday) in box[-1] and box[-2].endswith("(daily)")
+    assert not missing.parent.exists() and sha(db) == before                                 # لا ملف حالة ولا كتابة في السجل
+    late = datetime(2026, 12, 9, 6, 0, tzinfo=UTC)                                           # عودة بعد توقف: تقرير أمس موسوم "متأخر"
+    assert run(late) == ["daily"] and box[-1].startswith(reports.LATE_NOTE + "\n\n📊 *التقرير اليومي*")
+    assert "الثلاثاء 2026-12-08" in box[-1] and box[-1].endswith("(daily)") and st["last_daily"] == "2026-12-08"
+    assert reports.LATE_NOTE not in box[0] and "متأخر" in reports.LATE_NOTE
+    plain = []                                                                               # بلا تذييل: النص كما هو
+    assert reports.send_due_reports(db, lambda t: plain.append(t) or True, NOW, state={}, keys=("d", "w")) == ["daily"]
+    assert plain[0] == daily_report(db, NOW)
+    bad = []                                                                                 # تذييل يعيد None لا يكسر التقرير
+    assert reports.send_due_reports(db, lambda t: bad.append(t) or True, NOW, state={}, footer=lambda kind: None) == ["daily"]
+    assert bad[0] == daily_report(db, NOW)

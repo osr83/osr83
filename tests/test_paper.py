@@ -12,6 +12,8 @@ from btcpro.ledger import Ledger
 from btcpro.monitor import Assistant, Monitor
 from btcpro.paper import (HALT_ACK, ISSUED, PAPER_START, REGISTRY_PATH, REJECTED, SUPPRESSED_OPEN, WAIT, PaperAccount,
                           load_registry, maturity_of, setup_of, stamp, would_be_setup)
+from btcpro.paper import candidate_setup, probe_setup
+from btcpro.recommendation import NO_SETUP_CODES, REFUSAL_CODES
 from btcpro.recommendation import APPROVED, DEFAULT_STRATEGY_ID, EXPERIMENTAL, Recommendation, format_ar
 from btcpro.telegram_bot import Telegram, handle
 
@@ -181,7 +183,11 @@ def test_issued_recommendation_row_links_to_immutable_rec_with_label(tmp_path):
     assert d[0]["rec_id"] == rec["id"] and d[0]["decision"] == rec["side"] == setup["side"] == "SELL" and d[0]["rejected"] == 0
     assert (setup["sl"], setup["entry_lo"], setup["entry_hi"], setup["tps"][2], setup["lot"]) == (rec["sl"], rec["entry_lo"], rec["entry_hi"], rec["tp3"], rec["lot"])
     assert rec["strategy_id"] == DEFAULT_STRATEGY_ID and rec["maturity"] == EXPERIMENTAL and rec["kind"] == "virtual"
-    assert rec["loss_usd"] <= 1000.0 * 0.01 + 1e-9 and rec["lot"] == 0.09                          # اللوت محسوب على 1000 الورقية لا على 100 الحقيقية
+    # اللوت محسوب على 1000 الورقية لا على 100 الحقيقية، ومن أسوأ طرف في منطقة الدخول (كان 0.09 حين حُسب من منتصفها،
+    # فكانت الخسارة المسجَّلة عند الوقف 10.44$ > 1%): الخسارة المطبوعة = (الوقف − أدنى المنطقة) × اللوت + التكلفة
+    assert rec["loss_usd"] <= 1000.0 * 0.01 + 1e-9 and rec["lot"] == 0.08
+    worst = (rec["sl"] - rec["entry_lo"]) * rec["lot"] + 6.4 * rec["lot"]
+    assert abs(worst - rec["loss_usd"]) < 1e-9 and abs(setup["stop_dist"] - (rec["sl"] - rec["entry_lo"])) < 1e-9
     sent = [t for t in texts(tmp_path) if "SELL" in t]
     assert len(sent) == 1 and "تجريبية — غير مثبتة" in sent[0] and DEFAULT_STRATEGY_ID in sent[0] and "افتراضية" in sent[0]
     dup = rows(led, f"outcome='{SUPPRESSED_OPEN}'")[0]                                              # إشارة ثانية أثناء صفقة مفتوحة: تُسجَّل ولا تصدر
@@ -209,7 +215,10 @@ def test_account_mode_uses_configured_balance_and_rejects_on_small_account(tmp_p
     mon, led, paper = mk(tmp_path, Account(balance=100.0), mode="account"); run(mon, end="2026-08-20 18:00")
     last = rows(led, "kind='CYCLE'")[-1]
     assert last["outcome"] == REJECTED and last["mode"] == "account" and last["balance"] == 100.0
-    assert "خسارة 1.06$" in last["vetoes"] and json.loads(last["setup"])["side"] == "SELL"
+    # خسارة أقل لوت تُحسب من أسوأ طرف في منطقة الدخول (كانت 1.06$ من منتصفها): (الوقف − أدنى المنطقة + السبريد) × 0.01
+    s = json.loads(last["setup"])
+    assert "خسارة 1.16$" in last["vetoes"] and s["side"] == "SELL"
+    assert abs(s["min_lot_loss_usd"] - 0.01 * (s["sl"] - s["entry_lo"] + 6.4)) < 1e-9 and s["fill_px"] == s["entry_lo"]
 
 
 def test_guard_veto_after_halt_still_records_the_would_be_setup(tmp_path):
@@ -226,13 +235,92 @@ def test_would_be_setup_skips_probe_when_no_setup_existed():
     calls = []
     spy = lambda *a, **k: calls.append(1) or analyze(*a, **k)
     now = ts("2026-08-20 17:30"); fr = PROV.frames(pd.Timestamp(now)); acct = Account(balance=1000)
-    r = analyze(fr, acct, now, 1.0); assert r.decision == "WAIT"
-    assert would_be_setup(fr, acct, now, 1.0, r, analyze_fn=spy) is None and calls == []
+    r = analyze(fr, acct, now, PROV.last_price(now)); assert r.decision == "WAIT"
+    assert would_be_setup(fr, acct, now, PROV.last_price(now), r, analyze_fn=spy) is None and calls == []
     now = ts("2026-08-20 18:00"); fr = PROV.frames(pd.Timestamp(now))
-    r = analyze(fr, acct, now, 1.0, events=[{"title": "CPI", "time": now + M(20)}]); assert r.decision == "WAIT" and r.news
-    s = would_be_setup(fr, acct, now, 1.0, r, analyze_fn=spy)
-    assert calls == [1] and s["side"] == "SELL" and s["hypothetical"] and s["lot"] > 0             # فيتو الأخبار: الإعداد موجود ومسجَّل
-    r2 = analyze(fr, acct, now, 1.0); assert setup_of(r2)["sl"] == s["sl"] and would_be_setup(fr, acct, now, 1.0, r2)["lot"] == r2.lot
+    r = analyze(fr, acct, now, PROV.last_price(now), events=[{"title": "CPI", "time": now + M(20)}]); assert r.decision == "WAIT" and r.news
+    s = would_be_setup(fr, acct, now, PROV.last_price(now), r, analyze_fn=spy)
+    assert calls == [] and s["side"] == "SELL" and s["hypothetical"] and s["lot"] > 0              # فيتو الأخبار: الإعداد موجود ومسجَّل
+    assert r.veto_codes == ["NEWS"] and s["refused_by"] == ["NEWS"]                              # من مرور المحرك نفسه: بلا تشغيل ثانٍ
+    r2 = analyze(fr, acct, now, PROV.last_price(now)); assert setup_of(r2)["sl"] == s["sl"] and would_be_setup(fr, acct, now, PROV.last_price(now), r2)["lot"] == r2.lot
+
+
+def test_legacy_recommendation_without_codes_still_gets_one_probe_and_no_text_matching():
+    calls = []
+    spy = lambda *a, **k: calls.append(1) or analyze(*a, **k)
+    acct = Account(balance=1000); now = ts("2026-08-20 18:00"); fr = PROV.frames(pd.Timestamp(now))
+    legacy = Recommendation(id="old", ts=now, decision="WAIT", vetoes=["نص قديم لا يطابق أي عبارة معروفة"])     # كائن قديم: نص بلا رموز
+    s = would_be_setup(fr, acct, now, PROV.last_price(now), legacy, analyze_fn=spy)
+    assert calls == [1] and s["side"] == "SELL" and s["hypothetical"] and s["lot"] > 0
+    t0 = ts("2026-08-20 17:30"); old0 = Recommendation(id="old0", ts=t0, decision="WAIT", vetoes=["رفض إدارة المخاطر: نص مضلل"])
+    assert would_be_setup(PROV.frames(pd.Timestamp(t0)), acct, t0, PROV.last_price(t0), old0, analyze_fn=spy) is None and calls == [1, 1]
+    empty = Recommendation(id="e", ts=now, decision="WAIT")                                # انتظار بلا سبب: لا فحص ولا إعداد
+    assert would_be_setup(fr, acct, now, PROV.last_price(now), empty, analyze_fn=spy) is None and calls == [1, 1]
+    coded = Recommendation(id="c", ts=now, decision="WAIT", vetoes=["رفض إدارة المخاطر: نص مضلل"], veto_codes=["TREND_DISAGREE"])
+    assert would_be_setup(fr, acct, now, PROV.last_price(now), coded, analyze_fn=spy) is None and calls == [1, 1]   # الحكم للرمز لا للنص
+    assert candidate_setup(coded) is None and candidate_setup(analyze(fr, acct, now, PROV.last_price(now))) is None  # توصية صادرة: لا "مرشح"
+
+
+@pytest.mark.parametrize("acct, news, codes", [
+    (Account(balance=1000), True, ["NEWS"]),
+    (Account(balance=1000, min_lot=1.0, lot_step=1.0), False, ["RISK_MIN_LOT"]),
+    (Account(balance=1000, spread=60.0), False, ["SPREAD_TOO_WIDE"]),
+    (Account(balance=40, spread=60.0), True, ["NEWS", "SPREAD_TOO_WIDE", "RISK_MIN_LOT"])])
+def test_single_pass_candidate_matches_the_old_lenient_probe(acct, news, codes):
+    now = ts("2026-08-20 18:00"); fr = PROV.frames(pd.Timestamp(now)); px = PROV.last_price(now)
+    r = analyze(fr, acct, now, px, events=[{"title": "CPI", "time": now + M(20)}] if news else None)
+    assert r.decision == "WAIT" and r.veto_codes == codes and set(codes) <= REFUSAL_CODES
+    new, old = would_be_setup(fr, acct, now, px, r), probe_setup(fr, acct, now, px, r)
+    for k in ("side", "entry_lo", "entry_hi", "sl", "tps", "score", "quality", "lot", "loss_usd", "valid_until", "hypothetical"):
+        assert new[k] == old[k], k
+    for k in ("px", "stop_dist", "risk_target_usd", "min_lot_loss_usd"):
+        assert abs(new[k] - old[k]) < 1e-9, k
+    assert set(old) <= set(new) and new["refused_by"] == codes and new["min_lot"] == acct.min_lot
+    assert abs(new["lot_needed"] * (new["stop_dist"] + acct.spread) - new["risk_target_usd"]) < 1e-9
+    assert (new["lot_needed"] < acct.min_lot) == ("RISK_MIN_LOT" in codes) == (new["lot"] == 0.0)
+    assert abs(new["min_lot_risk_pct"] - new["min_lot_loss_usd"] / acct.balance) < 1e-12
+
+
+def test_decision_journal_carries_veto_codes_inside_the_hash_chain(tmp_path):
+    mon, led, paper = mk(tmp_path, Account(min_lot=1.0, lot_step=1.0)); run(mon)
+    cyc = rows(led, "kind='CYCLE'")
+    assert [c["outcome"] for c in cyc] == [WAIT, WAIT, REJECTED, WAIT, REJECTED, WAIT]
+    for c in cyc:
+        k = json.loads(c["extra"])["veto_codes"]
+        assert len(k) == len(json.loads(c["vetoes"])) >= 1
+        if c["outcome"] == REJECTED:
+            s = json.loads(c["setup"])
+            assert k == ["RISK_MIN_LOT"] == s["refused_by"] and s["min_lot"] == 1.0 and 0 < s["lot_needed"] < 1.0 and s["lot"] == 0.0
+            assert s["min_lot_loss_usd"] > s["risk_target_usd"] == 10.0 and s["min_lot_risk_pct"] > 0.01
+        else:
+            assert set(k) <= NO_SETUP_CODES and c["setup"] is None
+    assert json.loads(cyc[0]["extra"])["veto_codes"] == ["TREND_DISAGREE"] and json.loads(cyc[3]["extra"])["veto_codes"] == ["LOW_CONFLUENCE"]
+    assert mon.veto_counts["RISK_MIN_LOT"] == 2 and sum(mon.veto_counts.values()) == 6 and mon.outcomes[REJECTED] == 2
+    assert led.verify_chain()["ok"]
+    seq = [c["seq"] for c in cyc if c["outcome"] == REJECTED][0]                          # تغيير الرمز بعد التسجيل يكسر السلسلة
+    led.db.execute("drop trigger decisions_no_update")
+    led.db.execute("update decisions set extra=replace(extra, 'RISK_MIN_LOT', 'NEWS') where seq=?", (seq,)); led.db.commit()
+    v = led.verify_chain(); assert not v["ok"] and v["errors"]
+
+
+def test_outcome_follows_codes_and_candidate_not_arabic_text(tmp_path, monkeypatch):
+    import btcpro.monitor as monitor_mod
+    def reworded(*a, **k):                                       # المحرك نفسه لكن بنصوص عربية مختلفة تمامًا
+        r = analyze(*a, **k); r.vetoes = [f"صياغة جديدة {i}" for i in range(len(r.vetoes))]; return r
+    monkeypatch.setattr(monitor_mod, "analyze", reworded)
+    mon, led, paper = mk(tmp_path, Account(min_lot=1.0, lot_step=1.0)); run(mon)
+    cyc = rows(led, "kind='CYCLE'")
+    assert [c["outcome"] for c in cyc] == [WAIT, WAIT, REJECTED, WAIT, REJECTED, WAIT]      # التصنيف نفسه رغم تغير النص
+    assert all("صياغة جديدة" in c["vetoes"] for c in cyc) and [c["rejected"] for c in cyc] == [0, 0, 1, 0, 1, 0]
+    def misleading(*a, **k):                                     # نص يشبه رفض المخاطر، والرمز يقول: لا إعداد
+        r = analyze(*a, **k)
+        if r.decision == "WAIT": r.vetoes = ["رفض إدارة المخاطر: الحد الأدنى للوت"] * len(r.vetoes); r.candidate = None
+        return r
+    monkeypatch.setattr(monitor_mod, "analyze", misleading)
+    (tmp_path / "b").mkdir(); mon2, led2, _ = mk(tmp_path / "b", Account(min_lot=1.0, lot_step=1.0)); run(mon2)
+    assert {c["outcome"] for c in rows(led2, "kind='CYCLE'")} == {WAIT} and mon2.outcomes[REJECTED] == 0
+    src = (Path(__file__).resolve().parent.parent / "btcpro" / "paper.py").read_text(encoding="utf-8")
+    assert "_NO_SETUP_MARKERS" not in src
 
 
 # ------------------------------------------------------------------ إعادة التشغيل والإلغاء
@@ -271,3 +359,32 @@ def test_cancel_of_pending_recommendation_marks_it_cancelled(tmp_path):
     led.add(r)
     reply = Assistant(mon, lambda: ts("2026-08-20 18:01")).cancel_last()
     assert "أُلغيت قبل الدخول" in reply and led.db.execute("select status from recs").fetchone()[0] == "CANCELLED" and led.stats()["total"] == 1
+
+
+# ------------------------------------------------------------------ المحاكاة (scripts/simulate.py): رصيد اصطناعي وعدّ بالرموز
+def test_simulation_never_uses_the_configured_balance_and_counts_by_veto_code(tmp_path, monkeypatch, capsys):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import simulate
+    from btcpro.recommendation import VETO_AR, VETO_CODES
+    def no_config(): raise AssertionError("--defaults يجب ألا يقرأ config/account.json")
+    monkeypatch.setattr(simulate, "load_account", no_config)
+    s, mon = simulate.run(days=1, balance=1000.0, seed=7, quiet=True, use_config=False, state=tmp_path / "s.json", outbox=tmp_path / "o.jsonl")
+    assert s["start_balance"] == 1000.0 == mon.paper.start_balance and s["days"] == 1 and s["min_lot"] == 0.01
+    assert s["analyses"] == sum(s["outcomes"].values()) == 96 and s["ledger_ok"] and s["decision_rows"] >= 96
+    assert set(s["veto_codes"]) <= VETO_CODES and sum(s["veto_codes"].values()) >= s["outcomes"].get(WAIT, 0) > 0
+    assert s["send_failed"] == 0 and json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))["source"] == "synthetic"
+    # إعداد المستخدم يعطي مواصفات العقد فقط: رصيده الحقيقي لا يدخل الحساب ولا يظهر في أي مخرج
+    monkeypatch.setattr(simulate, "load_account", lambda: Account(balance=987654.32, paper_balance=876543.21, min_lot=0.5, lot_step=0.5))
+    rc = simulate.main(["--days", "1", "--balance", "250", "--json", "--data-dir", str(tmp_path / "sim")])
+    out = capsys.readouterr().out
+    assert rc == 0 and "رصيد ورقي 250.00$" in out and "أقل لوت 0.5" in out and "رموز الفيتو" in out and "لا تدل على ربحية" in out
+    files = sorted(p.name for p in (tmp_path / "sim").iterdir())
+    assert files[-1] == "sim_state.json" and set(files) <= {"sim_outbox.jsonl", "sim_state.json"}
+    blob = out + "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "sim").iterdir())
+    for mark in ("987654", "987,654", "876543", "876,543"):
+        assert mark not in blob, mark
+    assert json.loads((tmp_path / "sim" / "sim_state.json").read_text(encoding="utf-8"))["balance0"] == 250.0
+    for code in json.loads(out[out.index("{"):])["veto_codes"]:
+        assert code in VETO_AR and code in out
+    with pytest.raises(SystemExit): simulate.main(["--days", "0"])

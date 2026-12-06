@@ -1,7 +1,9 @@
 """تخزين أسرار Telegram على جهاز المستخدم فقط.
 
-الترتيب عند الحفظ: حلقة مفاتيح النظام (حزمة keyring الاختيارية، إن كانت مستوردة ولها مخزن حقيقي)،
-وإلا ملف ‎.env‎ بصلاحية 0600 (على Windows صلاحية chmod ضعيفة فيُعاد تحذير).
+الترتيب عند الحفظ: حلقة مفاتيح النظام (حزمة keyring، إن كانت مستوردة ولها مخزن حقيقي)،
+وإلا ملف ‎.env‎ بصلاحية 0600 على Linux/macOS.
+على Windows لا يحمي chmod شيئًا، فالحفظ الافتراضي (auto) يرفض الملف النصي: إما keyring (Windows Credential Manager)
+وإما اختيار صريح ‎--backend dotenv‎ عن علم (مع تحذير). الرفض يحدث قبل طلب الرمز (backend_error).
 الترتيب عند القراءة: متغيرات البيئة ← حلقة المفاتيح ← ملف ‎.env‎.
 
 قاعدة ثابتة: لا تُطبع أي قيمة سرية ولا توضع في رسالة خطأ أو سجل. الدوال تعيد أسماء المفاتيح وأماكنها فقط.
@@ -48,6 +50,21 @@ def keyring_module():
     except Exception:
         return None
     return keyring
+
+
+WINDOWS_NEEDS_KEYRING = ("على Windows لا يُحفظ الرمز في ملف نصي افتراضيًا: صلاحيات chmod لا تحمي الملف هناك. "
+                         "ثبّت حزمة keyring ليُحفظ في Windows Credential Manager:  pip install keyring  ثم أعد تشغيل الإعداد. "
+                         "(للحفظ في ملف ‎.env‎ نصي عن علم بالمخاطرة: أضف ‎--backend dotenv‎.)")
+NO_KEYRING = "keyring غير متاح أو بلا مخزن حقيقي على هذا الجهاز. استعمل --backend dotenv أو ثبّت keyring."
+
+
+def backend_error(backend: str = "auto") -> str:
+    """سبب رفض الحفظ بهذا الخيار على هذا الجهاز، أو نص فارغ إن كان الحفظ ممكنًا. يُسأل قبل طلب الرمز من المستخدم."""
+    if backend == "dotenv" or keyring_module() is not None:
+        return ""
+    if backend == "keyring":
+        return NO_KEYRING
+    return WINDOWS_NEEDS_KEYRING if IS_WINDOWS else ""
 
 
 def _backend_name(kr) -> str:
@@ -154,8 +171,9 @@ def _git_ignored(path: Path) -> bool | None:
 def _file_warnings(path: Path) -> list:
     w = []
     if IS_WINDOWS:
-        w.append("على Windows لا يضبط chmod صلاحيات حقيقية: الملف محمي بصلاحيات مجلد المستخدم فقط. "
-                 "الأفضل تثبيت keyring (pip install keyring) ليُحفظ الرمز في Windows Credential Manager، ثم إعادة تشغيل الإعداد.")
+        w.append("على Windows لا يضبط chmod صلاحيات حقيقية: الرمز الآن نص صريح في ملف محمي بصلاحيات المجلد فقط. "
+                 "أبقِ مجلد المشروع داخل مجلد المستخدم (C:\\Users\\اسمك\\…)، والأفضل تثبيت keyring (pip install keyring) "
+                 "ليُحفظ الرمز في Windows Credential Manager، ثم إعادة تشغيل الإعداد.")
     else:
         try:
             mode = stat.S_IMODE(os.stat(path).st_mode)
@@ -183,7 +201,8 @@ def _clean(values: dict) -> dict:
 
 
 def save(values: dict, env_path: str | Path | None = None, backend: str = "auto") -> SaveResult:
-    """يحفظ قيم KEYS فقط. backend: auto | keyring | dotenv. لا يعيد ولا يطبع أي قيمة."""
+    """يحفظ قيم KEYS فقط. backend: auto | keyring | dotenv. لا يعيد ولا يطبع أي قيمة.
+    auto على Windows بلا keyring حقيقي => RuntimeError قبل أي كتابة (لا ملف نصي إلا بطلب صريح backend="dotenv")."""
     path = Path(env_path) if env_path else ENV_PATH
     vals = _clean(values)
     if not vals:
@@ -191,7 +210,9 @@ def save(values: dict, env_path: str | Path | None = None, backend: str = "auto"
     warnings: list = []
     kr = keyring_module() if backend in ("auto", "keyring") else None
     if backend == "keyring" and kr is None:
-        raise RuntimeError("keyring غير متاح أو بلا مخزن حقيقي على هذا الجهاز. استعمل --backend dotenv أو ثبّت keyring.")
+        raise RuntimeError(NO_KEYRING)
+    if backend == "auto" and kr is None and IS_WINDOWS:
+        raise RuntimeError(WINDOWS_NEEDS_KEYRING)
     if kr is not None:
         ok = True
         try:
@@ -211,6 +232,8 @@ def save(values: dict, env_path: str | Path | None = None, backend: str = "auto"
             return SaveResult("keyring", _backend_name(kr), warnings)
         if backend == "keyring":
             raise RuntimeError("فشل الحفظ في keyring. " + " ".join(warnings))
+        if IS_WINDOWS:                               # auto على Windows: لا سقوط صامت إلى ملف نصي
+            raise RuntimeError("فشل الحفظ في keyring ولم يُكتب الرمز في أي ملف. " + " ".join(warnings) + " " + WINDOWS_NEEDS_KEYRING)
         warnings.append("سيُستعمل ملف ‎.env‎ بدلًا منه.")
     _update_env_file(path, vals)
     stale = keyring_module()                         # نسخة أقدم في keyring كانت ستتقدم على الملف عند القراءة

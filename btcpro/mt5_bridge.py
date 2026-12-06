@@ -13,6 +13,7 @@
 from __future__ import annotations
 import json, os, time
 from pathlib import Path
+import numpy as np
 import pandas as pd
 from .config import Account, load_account, save_account, CONFIG_PATH
 
@@ -39,7 +40,9 @@ CCY_TO_USD = {"USD": 1.0, "USC": 0.01}            # عملات الحساب ال
 
 
 class ReadOnlyMT5:
-    """غلاف يحجب كل ما ليس في القائمة البيضاء. وحدة MT5 الأصلية محفوظة داخل إغلاق (closure) لا كخاصية ظاهرة."""
+    """غلاف يحجب كل ما ليس في القائمة البيضاء. وحدة MT5 الأصلية محفوظة داخل إغلاق (closure) لا كخاصية ظاهرة.
+    الدالة المسموحة تُعاد داخل دالة رقيقة لا كدالة الوحدة المرتبطة نفسها، فلا تحمل خاصية تعيد الوحدة الخام مباشرة.
+    هذا يمنع الخطأ البرمجي لا من يعدّل الكود: الحماية الحقيقية هي كلمة مرور المستثمر."""
     __slots__ = ("_get",)
 
     def __init__(self, mt5):
@@ -53,7 +56,14 @@ class ReadOnlyMT5:
                 raise PermissionError(f"محظور: '{name}' ليس ثابتًا رقميًا (الجسر للقراءة فقط)")
             if name not in ALLOWED:
                 raise PermissionError(f"محظور: الدالة '{name}' غير مسموحة (الجسر للقراءة فقط)")
-            return getattr(mt5, name)
+            fn = getattr(mt5, name)                                # AttributeError إن لم تكن في الوحدة، كما كان
+            if not callable(fn):
+                return fn
+
+            def call(*args, **kwargs):
+                return fn(*args, **kwargs)
+            call.__name__ = call.__qualname__ = name
+            return call
         object.__setattr__(self, "_get", _get)
 
     def __getattr__(self, name):
@@ -61,6 +71,16 @@ class ReadOnlyMT5:
 
     def __setattr__(self, name, value):
         raise PermissionError("محظور: الغلاف غير قابل للتعديل")
+
+
+def session_is_readonly(trade_allowed) -> bool | None:
+    """نوع الجلسة من account_info().trade_allowed، بفشل مغلق:
+    True  = قيمة صريحة تعني "لا تداول" (False أو 0): جلسة مستثمر.
+    False = أي قيمة تعني السماح بالتداول (True، 1، numpy.bool_(True)، ...): الدخول تم بكلمة المرور الرئيسية.
+    None  = الطرفية لم تُرجع القيمة أو أرجعت نوعًا غير مفهوم: النوع غير معروف، ولا يُعامل كقراءة فقط."""
+    if isinstance(trade_allowed, (bool, int, np.bool_, np.integer)):
+        return not bool(trade_allowed)
+    return None
 
 
 def mask_login(login) -> str:
@@ -129,11 +149,13 @@ class MT5Bridge:
             return None
 
     # ---------- الاتصال
-    def connect(self, attach: bool = False, require_readonly: bool | None = None) -> None:
+    def connect(self, attach: bool = False, require_readonly: bool = True) -> None:
         """بيانات الدخول من البيئة (MT5_LOGIN, MT5_INVESTOR_PASSWORD, MT5_SERVER)، أو attach=True للالتصاق بطرفية
         مفتوحة سجّلتَ فيها الدخول يدويًا بكلمة مرور المستثمر (فلا تُكتب كلمة المرور في أي ملف).
-        require_readonly: يرفض جلسة تسمح بالتداول (أي دخول بكلمة المرور الرئيسية). الافتراضي الرفض،
-        إلا إذا ضُبط BTCPRO_ALLOW_TRADING_SESSION=1 (غير مستحسن؛ دوال التداول تبقى محجوبة في كل حال)."""
+        require_readonly (الافتراضي True): لا يقبل إلا جلسة مؤكدة للقراءة فقط (trade_allowed = False صريحة).
+        جلسة تسمح بالتداول (كلمة المرور الرئيسية) أو جلسة لا يُعرف نوعها تُرفض وتُغلق. لا متغير بيئة ولا سطر في
+        ‎.env‎ يعطّل هذا الرفض. require_readonly=False لسكربتَي التشخيص فقط (exness_verify وcheck_connections):
+        يعرضان نوع الجلسة ولا يكتبان إعدادًا من جلسة غير مؤكدة."""
         login, pw, server = os.getenv("MT5_LOGIN"), os.getenv("MT5_INVESTOR_PASSWORD"), os.getenv("MT5_SERVER")
         if login and pw and server:
             try:
@@ -152,17 +174,18 @@ class MT5Bridge:
         acc = self.m.account_info()
         if acc is None:
             raise RuntimeError("الطرفية تعمل لكن لا حساب مسجّل الدخول فيها. افتح MetaTrader 5 وسجّل الدخول بكلمة مرور المستثمر.")
-        ta = getattr(acc, "trade_allowed", None)
-        self.readonly_session = (not ta) if isinstance(ta, bool) else None
-        if require_readonly is None:
-            require_readonly = os.getenv("BTCPRO_ALLOW_TRADING_SESSION", "").strip().lower() not in ("1", "true", "yes")
-        if ta is True and require_readonly:
+        self.readonly_session = session_is_readonly(getattr(acc, "trade_allowed", None))
+        if require_readonly and self.readonly_session is not True:
             try:
                 self.m.shutdown()
             except Exception:
                 pass
-            raise RuntimeError("الجلسة الحالية تسمح بالتداول: الدخول تم بكلمة المرور الرئيسية لا بكلمة مرور المستثمر. "
-                               "سجّل الدخول في MetaTrader 5 بكلمة مرور المستثمر (قراءة فقط) ثم أعد المحاولة.")
+            if self.readonly_session is False:
+                raise RuntimeError("الجلسة الحالية تسمح بالتداول: الدخول تم بكلمة المرور الرئيسية لا بكلمة مرور المستثمر. "
+                                   "سجّل الدخول في MetaTrader 5 بكلمة مرور المستثمر (قراءة فقط) ثم أعد المحاولة.")
+            raise RuntimeError("تعذر التأكد من أن الجلسة للقراءة فقط: الطرفية لم تُرجع نوع الجلسة (trade_allowed). "
+                               "البرنامج لا يعمل إلا على جلسة مؤكدة بكلمة مرور المستثمر. أعد تسجيل الدخول في MetaTrader 5 "
+                               "بكلمة مرور المستثمر ثم أعد المحاولة، أو شغّل python scripts/exness_verify.py للتشخيص.")
         self.m.symbol_select(self.symbol, True)
 
     def calibrate_clock(self, samples: int = 4, pause: float = 0.5, sleep=time.sleep) -> dict:
@@ -346,16 +369,25 @@ class MT5Bridge:
 
     def sync_account_config(self, path=CONFIG_PATH) -> Account:
         """يحدّث config/account.json بالمواصفات الفعلية ويضع verified=true. الحجم الدقيق للوت يأتي من الحساب لا من المعلومات العامة.
-        الأرقام تُحفظ بالدولار: حساب بالسنت (USC) يُحوَّل رصيده وقيمة عقده. عملة أخرى غير مدعومة => verified يبقى false."""
+        الأرقام تُحفظ بالدولار: حساب بالسنت (USC) يُحوَّل رصيده وقيمة عقده.
+        فشل مغلق: عملة حساب غير مدعومة، أو جلسة غير مؤكدة للقراءة فقط => RuntimeError ولا يُكتب شيء ولا يُعاد رصيد
+        (رصيد بعملة أخرى يُقرأ كأنه دولار يعطي لوتًا خاطئًا بمضاعف سعر الصرف)."""
+        if self.readonly_session is not True:
+            raise RuntimeError("لم يُكتب الإعداد: الجلسة غير مؤكدة للقراءة فقط (هذه الجلسة تسمح بالتداول أو نوعها غير معروف). "
+                               "سجّل الدخول في MetaTrader 5 بكلمة مرور المستثمر ثم أعد المحاولة.")
         s, a = self.spec(), load_account(path)
         tk = self.tick()
         sym = self.symbol_spec(self.symbol)
         usd = self.usd_terms(sym if "error" not in sym else {"contract_size": s["contract_size"], "currency_profit": s["currency_profit"]},
                              s["currency"] or "USD")
-        f = usd["ccy_to_usd"] or 1.0
+        if not usd["supported"]:
+            raise RuntimeError(f"عملة الحساب {s['currency'] or '؟'} غير مدعومة في حسابات المخاطر (المدعوم: USD وUSC). "
+                               "لم يُكتب config/account.json ولم تُستعمل قيم هذا الحساب: اللوت يُحسب بالدولار، ورصيد بعملة "
+                               "أخرى يعطي لوتًا خاطئًا. استعمل حسابًا بالدولار، أو شغّل المراقب بمصدر binance (رصيد ورقي).")
+        f = usd["ccy_to_usd"]
         new = a.with_(contract_size=usd["contract_size_usd"] or s["contract_size"], min_lot=s["min_lot"], lot_step=s["lot_step"],
                       max_lot=s["max_lot"], spread=tk["spread"], balance=(s["balance"] * f) if s["balance"] else a.balance,
-                      leverage=int(s["leverage"] or a.leverage), symbol=s["symbol"], verified=bool(usd["supported"]))
+                      leverage=int(s["leverage"] or a.leverage), symbol=s["symbol"], verified=True)
         save_account(new, path)
         s.update(usd_terms=usd, swap_long=sym.get("swap_long"), swap_short=sym.get("swap_short"), swap_mode_name=sym.get("swap_mode_name"))
         out = Path(path).parent.parent / "data"; out.mkdir(parents=True, exist_ok=True)

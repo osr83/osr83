@@ -1,11 +1,76 @@
 //@version=6
-strategy("BTCPRO Strategy Lab", overlay=true, initial_capital=10000, commission_type=strategy.commission.percent, commission_value=0.03, pyramiding=0, default_qty_type=strategy.fixed, default_qty_value=1)
+// =====================================================================================
+// BTCPRO Strategy Lab - v2.0 (2026-12-06)        previous: v1 (Phase 2, no version line)
+//
+// WHAT THIS IS
+//   A TEST INSTRUMENT for TradingView's Strategy Tester. It replays five simple entry
+//   rules on historical bars so that their results can be reproduced and checked against
+//   the Python emulator (btcpro/quant/pine_port.py, emulate_tv_v2).
+//   It is NOT a recommendation and NOT a validated strategy. None of the five modes has
+//   passed the project's research protocol (docs/RESEARCH_PROTOCOL.md, docs/FORENSICS.md).
+//   A positive number in the tester is not evidence of an edge.
+//   The script sends no order to any broker. Do not attach alerts or automation to it.
+//
+// WHAT CHANGED SINCE v1 (defects documented in docs/FORENSICS.md, section 2)
+//   1. Margin. v1 declared none, so TradingView applied 100 %: every entry larger than
+//      the equity was dropped without notice (49 % to 62 % of the entries) and the 5x cap
+//      in qtyFor never acted. v2 declares margin_long = margin_short = 10.
+//      Why 10 and not 20: the 5x cap of qtyFor must be the ONLY thing that limits size.
+//      With exactly 20 % an order sitting on the cap is refused whenever the next open is
+//      one tick above the signal close, and is margin-called on the first adverse tick.
+//      At 10 % a position of 5x or less is margin-called only after an adverse move of
+//      about 11 % with no stop fill, so the broker emulator does not interfere.
+//   2. Entry bar. v1 called strategy.exit only once a position existed, so the whole
+//      entry bar had no stop and no target. v2 issues the bracket together with the entry.
+//   3. Warm-up. v1 traded as soon as the indicators had a value. v2 issues no entry
+//      before bar_index >= warmBars (default 1000 bars, about 5 x the slowest EMA).
+//   4. Dead inputs. "Stop ATR mult" does nothing in mode 4 and "Reward:Risk" does nothing
+//      in mode 3. That is unchanged, but the input titles now say so.
+//   Not changed: the five entry rules, the indicators, the stop and target distances,
+//   the sizing formula, commission 0.03 % per fill, the ids of inputs in_0 .. in_4.
+//
+// EXACT SEMANTICS (what TradingView does with this script)
+//   a. The script runs once per bar, on the close of bar t. Orders fill later.
+//   b. Entry = market order, filled at the OPEN of bar t+1. Its quantity is fixed on the
+//      close of bar t:  qty = min(equity * risk% / stopDist, 5 * equity / close).
+//      Pine cannot size a market order on a fill price that is not known yet.
+//   c. Bracket = strategy.exit(loss, profit) issued in the same execution as the entry.
+//      loss and profit are whole ticks: max(round(distance / syminfo.mintick), 1), where
+//      distance is the one computed on the signal bar t. TradingView places both orders
+//      when the entry fills, at  fill -/+ ticks * mintick. Therefore:
+//        - levels are measured from the actual FILL price, not from the signal close;
+//        - the bracket is live for the rest of the ENTRY bar (a trade can open and close
+//          inside one bar);
+//        - the loss at the stop is qty * stopDist = risk% of equity, PLUS commission
+//          (0.06 % of the position value per round trip: 0.06 % of equity at 1x
+//          leverage, 0.30 % at the 5x cap). Gaps beyond the stop are not covered.
+//      Consequence for mode 3 and mode 4: their target / stop were written as price levels
+//      (Bollinger midline, sweep wick). They are now the same DISTANCE taken from the fill,
+//      i.e. shifted by the gap between the signal close and the next open.
+//   d. Inside a bar TradingView assumes a price path (no bar magnifier): open, high, low,
+//      close when the open is nearer to the high, otherwise open, low, high, close. When
+//      one bar touches both stop and target, which fills first is that ASSUMPTION.
+//   e. Time stop: close_all is issued on the close of the bar where
+//      bar_index - signalBar >= maxBars and fills at the next open, which is maxBars bars
+//      after the entry fill.
+//   f. Warm-up is counted from the first bar the script runs on. In Deep Backtesting that
+//      is the first bar of the selected range: the first warmBars bars give no trades.
+//      Start the range earlier if trades are needed from a given date.
+//   g. One position at a time. If long and short fire on the same bar, long wins.
+//   h. Self-check: the plot "Entry orders not filled" (Data Window) must read 0 on every
+//      bar. A positive value means the broker emulator dropped an entry; a negative value
+//      means it split a trade with a margin call. Either one invalidates the run.
+// =====================================================================================
+strategy("BTCPRO Strategy Lab", overlay=true, initial_capital=10000, commission_type=strategy.commission.percent, commission_value=0.03, pyramiding=0, default_qty_type=strategy.fixed, default_qty_value=1, margin_long=10, margin_short=10)
 
-mode    = input.int(1, "Strategy 1=Pullback 2=Breakout 3=MeanRev 4=Sweep 5=Momentum", minval=1, maxval=5)
-riskPct = input.float(1.0, "Risk % per trade")
-stopAtr = input.float(1.5, "Stop ATR mult")
-rr      = input.float(2.0, "Reward:Risk")
-maxBars = input.int(48, "Max bars in trade")
+mode     = input.int(1, "Strategy 1=Pullback 2=Breakout 3=MeanRev 4=Sweep 5=Momentum", minval=1, maxval=5)
+riskPct  = input.float(1.0, "Risk % per trade (max 1)", minval=0.01, maxval=1.0, step=0.1, tooltip="Percent of equity lost when the stop is hit, before commission. Project rule: at most 1 %.")
+stopAtr  = input.float(1.5, "Stop ATR mult (modes 1,2,3,5 - NOT used in mode 4)", minval=0.1, step=0.1, tooltip="Mode 4 builds its own stop from the sweep wick: max(close - low, 0.5 ATR) + 0.3 ATR. Changing this value in mode 4 changes nothing.")
+rr       = input.float(2.0, "Reward:Risk (modes 1,2,4,5 - NOT used in mode 3)", minval=0.1, step=0.1, tooltip="Mode 3 targets the distance to the Bollinger midline (at least 0.5 ATR). Changing this value in mode 3 changes nothing.")
+maxBars  = input.int(48, "Max bars in trade", minval=1)
+warmBars = input.int(1000, "Warm-up bars (no entries before)", minval=200, tooltip="No entry order while bar_index is below this value, so that EMA200, ATR, RSI and ADX no longer depend on where the history starts. Counted from the first bar of the tested range.")
+
+float LEV_CAP = 5.0
 
 atr14  = ta.atr(14)
 e20    = ta.ema(close, 20)
@@ -36,11 +101,13 @@ else if mode == 2
     longSig  := close > hh20 and volume > 1.2 * volAvg and adxV > 20 and close > e200
     shortSig := close < ll20 and volume > 1.2 * volAvg and adxV > 20 and close < e200
 else if mode == 3
+    // rr is not used here: the target is the distance to the Bollinger midline
     longSig  := adxV < 20 and close < bbLo and rsi14 < 30
     shortSig := adxV < 20 and close > bbUp and rsi14 > 70
     tpDistL  := math.max(bbMid - close, 0.5 * atr14)
     tpDistS  := math.max(close - bbMid, 0.5 * atr14)
 else if mode == 4
+    // stopAtr is not used here: the stop sits 0.3 ATR beyond the sweep wick
     longSig  := low < ll20 and close > ll20 and close > open
     shortSig := high > hh20 and close < hh20 and close < open
     stopDistL := math.max(close - low, 0.5 * atr14) + 0.3 * atr14
@@ -51,33 +118,40 @@ else
     longSig  := e20 > e50 and e50 > e200 and adxV > 25 and close > hi10
     shortSig := e20 < e50 and e50 < e200 and adxV > 25 and close < lo10
 
-var float slL = na
-var float tpLv = na
-var float slS = na
-var float tpSv = na
 var int entryBar = na
+var int ordersIssued = 0
 
-qtyFor(d) =>
-    math.max(math.min(strategy.equity * riskPct / 100.0 / d, strategy.equity * 5.0 / close), 0.0)
+// risk-based quantity, capped at LEV_CAP times the equity (measured at the signal close)
+qtyFor(float d) =>
+    math.max(math.min(strategy.equity * riskPct / 100.0 / d, strategy.equity * LEV_CAP / close), 0.0)
 
-if strategy.position_size == 0
+// a price distance as whole ticks for strategy.exit(loss=, profit=); never less than 1 tick
+ticksOf(float d) =>
+    math.max(math.round(d / syminfo.mintick), 1)
+
+bool warm = bar_index >= warmBars
+
+if strategy.position_size == 0 and warm
     if longSig
-        slL := close - stopDistL
-        tpLv := close + tpDistL
-        strategy.entry("L", strategy.long, qty = qtyFor(stopDistL))
-        entryBar := bar_index
+        float qL = qtyFor(stopDistL)
+        if qL > 0
+            strategy.entry("L", strategy.long, qty = qL)
+            strategy.exit("xL", from_entry = "L", loss = ticksOf(stopDistL), profit = ticksOf(tpDistL))
+            entryBar := bar_index
+            ordersIssued += 1
     else if shortSig
-        slS := close + stopDistS
-        tpSv := close - tpDistS
-        strategy.entry("S", strategy.short, qty = qtyFor(stopDistS))
-        entryBar := bar_index
+        float qS = qtyFor(stopDistS)
+        if qS > 0
+            strategy.entry("S", strategy.short, qty = qS)
+            strategy.exit("xS", from_entry = "S", loss = ticksOf(stopDistS), profit = ticksOf(tpDistS))
+            entryBar := bar_index
+            ordersIssued += 1
 
-if strategy.position_size > 0
-    strategy.exit("xL", "L", stop = slL, limit = tpLv)
-if strategy.position_size < 0
-    strategy.exit("xS", "S", stop = slS, limit = tpSv)
 if strategy.position_size != 0 and bar_index - entryBar >= maxBars
     strategy.close_all(comment = "time-stop")
 
 plot(e50, "EMA50", color.orange)
 plot(e200, "EMA200", color.blue)
+// self-check: every entry order issued before this bar must have become a trade by now
+plot(nz(ordersIssued[1]) - (strategy.closedtrades + strategy.opentrades), "Entry orders not filled (must be 0)", display = display.data_window)
+bgcolor(warm ? na : color.new(color.gray, 90), title = "Warm-up (no entries)")
