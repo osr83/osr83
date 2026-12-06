@@ -36,3 +36,7 @@ private/
 # مخلّفات SQLite والتشغيل
 data/*.db-*
 data/*.txt
+# كل ما تحت data/ محلي، ويشمل أي مجلد فرعي ينشئه --data-dir
+data/*/
+data/*.html
+data/*.png
