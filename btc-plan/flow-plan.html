@@ -1,0 +1,147 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>الخطة ببساطة</title><style>
+  :root{--bg:#0f1115;--card:#171a21;--line:#2a2f3a;--txt:#e8eaed;--mut:#9aa3b2;--g:#22c55e;--r:#ef4444;--y:#facc15;--gr:#94a3b8;--b:#38bdf8}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font-family:"Noto Sans Arabic","Noto Kufi Arabic",sans-serif;width:540px;padding:18px 16px 22px}
+  h1{font-family:"Noto Kufi Arabic","Noto Sans Arabic";font-size:23px;line-height:1.5;text-align:center}
+  .sub{color:var(--mut);text-align:center;font-size:15px;margin-top:2px}
+  .now{margin-top:14px;background:#1d2230;border:1px solid #33405a;border-radius:14px;padding:12px 14px;font-size:15px;line-height:1.8}
+  .now b{color:var(--y)}
+  .tree{margin-top:14px;text-align:center}
+  .q{display:inline-block;background:#262b36;border:1px solid var(--line);border-radius:12px;padding:8px 18px;font-weight:700;font-size:16px}
+  .arrows{display:flex;justify-content:space-around;color:var(--mut);font-size:20px;line-height:1.2;margin:4px 0}
+  .pills{display:flex;gap:8px}
+  .pill{flex:1;border-radius:12px;padding:8px 4px;font-size:13.5px;line-height:1.6;font-weight:700;text-align:center}
+  .pill small{display:block;font-weight:400;font-size:12.5px}
+  .pg{background:rgba(34,197,94,.14);border:1px solid var(--g);color:#bbf7d0}
+  .pw{background:rgba(148,163,184,.12);border:1px solid var(--gr);color:#e2e8f0}
+  .pr{background:rgba(239,68,68,.14);border:1px solid var(--r);color:#fecaca}
+  .card{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .ch{padding:10px 14px;font-weight:800;font-size:17px;font-family:"Noto Kufi Arabic","Noto Sans Arabic"}
+  .cg .ch{background:rgba(34,197,94,.18);color:#86efac;border-bottom:1px solid rgba(34,197,94,.4)}
+  .cw .ch{background:rgba(148,163,184,.15);color:#e2e8f0;border-bottom:1px solid rgba(148,163,184,.35)}
+  .cr .ch{background:rgba(239,68,68,.18);color:#fca5a5;border-bottom:1px solid rgba(239,68,68,.4)}
+  svg{display:block;width:100%;height:auto;background:#121419}
+  .steps{padding:10px 14px 12px;font-size:14.5px;line-height:1.95}
+  .steps div{display:flex;gap:8px}
+  .steps.plain div{display:block}
+  .steps .k{color:var(--mut);min-width:68px}
+  .num{direction:ltr;unicode-bidi:isolate;font-weight:700}
+  .tg{color:#86efac}.tr{color:#fca5a5}.ty{color:var(--y)}
+  .rules{margin-top:16px;background:#1a1d26;border:1px solid #3b3f4d;border-radius:16px;padding:12px 14px;font-size:14.5px;line-height:2}
+  .rules h3{font-size:16px;margin-bottom:2px;font-family:"Noto Kufi Arabic","Noto Sans Arabic"}
+  .foot{margin-top:12px;color:#6b7280;font-size:12px;text-align:center}
+  .lad{margin-top:14px;border-radius:16px;background:#171a21;border:1px solid #2a2f3a;padding:6px 10px}
+  .lad h3{font-size:15px;padding:6px 4px 4px;color:#cbd5e1;font-family:"Noto Kufi Arabic","Noto Sans Arabic"}
+  .row{display:flex;align-items:center;gap:10px;padding:7px 2px;border-top:1px dashed #2a2f3a}
+  .lv{min-width:124px;font-weight:800;direction:ltr;text-align:center;border-radius:8px;padding:4px 6px;font-size:14.5px}
+  .act{font-size:14px;line-height:1.6}
+  .lg{background:rgba(34,197,94,.18);color:#86efac;border:1px solid rgba(34,197,94,.5)}
+  .lr{background:rgba(239,68,68,.18);color:#fca5a5;border:1px solid rgba(239,68,68,.5)}
+  .ly{background:rgba(250,204,21,.16);color:#fde047;border:1px solid rgba(250,204,21,.5)}
+  .ln{background:#262b36;color:#e2e8f0;border:1px solid #3b4252}
+  .hl{outline:2px solid #facc15;border-radius:10px}
+  .warn{margin:0 14px 10px;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.4);border-radius:10px;padding:6px 10px;font-size:13.5px;color:#fde68a}
+  .res2{display:flex;gap:8px;padding:0 14px 12px}
+  .res2 div{flex:1;border-radius:10px;padding:6px;text-align:center;font-size:13px;line-height:1.5}
+  .res2 b{display:block;font-size:16px;direction:ltr}
+
+  .flow{position:relative;height:342px;margin-top:14px}
+  .flow svg.ar{position:absolute;inset:0;width:100%;height:100%}
+  .bx{position:absolute;border-radius:14px;padding:7px 8px;text-align:center;font-size:13.5px;line-height:1.6;background:#171a21}
+  .bx b{font-size:15px}
+  .bx .t{font-family:"Noto Kufi Arabic","Noto Sans Arabic";font-weight:800;font-size:15px}
+  .bn{border:2px solid #94a3b8}
+  .ba{border:2px solid #ef4444;background:rgba(239,68,68,.1)}
+  .bb{border:2px solid #facc15;background:rgba(250,204,21,.08)}
+  .bg2{border:2px solid #22c55e;background:rgba(34,197,94,.1)}
+  .bx.sm{font-size:12.5px;padding:6px 4px}
+  .bq{border:1.5px dashed #64748b;color:#cbd5e1;font-size:12.5px}
+  .tagn{display:inline-block;border-radius:8px;padding:0 8px;font-weight:800;margin-top:3px}
+  .tr2{background:#ef4444;color:#fff}.tg2{background:#22c55e;color:#052e16}
+</style></head><body>
+<h1>🗺️ الخطة ببساطة</h1><div class="sub">BTC · فريم 15 دقيقة · التنبيهات شغالة على <span class="num">47,030</span> و <span class="num">46,500</span></div>
+<div class="flow">
+<svg class="ar" viewBox="0 0 508 342"><defs><marker id="m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#94a3b8"/></marker></defs>
+<path d="M300,64 L384,110" stroke="#ef4444" stroke-width="2.4" fill="none" stroke-dasharray="6 4" marker-end="url(#m)"/>
+<path d="M208,64 L126,110" stroke="#facc15" stroke-width="2.4" fill="none" stroke-dasharray="6 4" marker-end="url(#m)"/>
+<path d="M100,202 L62,252" stroke="#22c55e" stroke-width="2.2" fill="none" stroke-dasharray="6 4" marker-end="url(#m)"/>
+<path d="M150,202 L190,252" stroke="#ef4444" stroke-width="2.2" fill="none" stroke-dasharray="6 4" marker-end="url(#m)"/>
+<text x="440" y="86" fill="#fca5a5" font-size="12.5" font-weight="700" font-family="Noto Sans Arabic">يطلع ⬆</text>
+<text x="118" y="80" fill="#fde047" font-size="12.5" font-weight="700" font-family="Noto Sans Arabic">⬇ ينزل</text>
+</svg>
+<div class="bx bn" style="left:144px;top:0;width:220px"><div class="t">📍 الآن <span class="num">46,808</span></div>⏳ انتظر، لا تدخل</div>
+<div class="bx ba" style="left:276px;top:112px;width:232px"><div class="t">وصل <span class="num">47,030</span> 🔔</div>يتفعّل أمرك المعلّق<br><span class="tagn tr2">① بيع</span></div>
+<div class="bx bb" style="left:0;top:112px;width:250px"><div class="t">وصل <span class="num">46,500</span> 🔔</div>💰 أغلق البيع القديم بربح <span class="num">32$</span><br>👀 وراقب إغلاق شمعة 15 دقيقة</div>
+<div class="bx bg2 sm" style="left:0;top:256px;width:122px"><b>شمعة خضراء</b><br>فوق <span class="num">46,550</span><br><span class="tagn tg2">② شراء</span></div>
+<div class="bx ba sm" style="left:128px;top:256px;width:122px"><b>تغلق تحت</b><br><span class="num">46,500</span><br><span class="tagn tr2">③ بيع</span></div>
+<div class="bx bq" style="left:276px;top:226px;width:232px;text-align:right;line-height:1.85">❌ لو ضرب وقف <span class="num">47,300</span>: لا تعيد البيع<br>✋ لا تدخل قبل ما تقفل الشمعة<br>💼 صفقتك القديمة: الوقف على <span class="num">47,140</span></div>
+</div><div class="card cr"><div class="ch">① بيع من 47,030 (أمرك المعلّق)</div><svg id="f1"></svg><div class="steps"><div><span class="k">الدخول</span><span><span class="num">47,030</span></span></div><div><span class="k">الوقف</span><span><span class="tr"><span class="num">47,300</span></span></span></div><div><span class="k">الأهداف</span><span><span class="tg"><span class="num">46,700</span> ← <span class="num">46,500</span></span></span></div><div><span class="k">اللوت</span><span><span class="num">0.06</span> (أمرين × <span class="num">0.03</span>)</span></div></div><div class="res2"><div class="pg">الربح<b>+20$ → +32$</b></div><div class="pr">الخسارة<b>−16$</b></div></div></div><div class="card cg"><div class="ch">② شراء من 46,500 (ارتداد سريع)</div><svg id="f2"></svg><div class="steps"><div><span class="k">الشرط</span><span>يلمس <span class="num">46,500</span> ثم شمعة خضراء تقفل فوق <span class="num">46,550</span></span></div><div><span class="k">قبلها</span><span>أغلق صفقة البيع القديمة</span></div><div><span class="k">الوقف</span><span><span class="tr"><span class="num">46,280</span></span></span></div><div><span class="k">الأهداف</span><span><span class="tg"><span class="num">46,850</span> ← <span class="num">47,000</span></span></span></div><div><span class="k">اللوت</span><span><span class="num">0.03</span></span></div></div><div class="res2"><div class="pg">الربح<b>+9$ → +13$</b></div><div class="pr">الخسارة<b>−8$</b></div></div></div><div class="card cr"><div class="ch">③ بيع بعد كسر 46,500</div><svg id="f3"></svg><div class="steps"><div><span class="k">الشرط</span><span>شمعة 15 دقيقة تقفل <b>تحت <span class="num">46,500</span></b></span></div><div><span class="k">الدخول</span><span>عند الرجوع إلى <span class="num">46,500 – 46,600</span> مع شمعة حمراء</span></div><div><span class="k">الوقف</span><span><span class="tr"><span class="num">46,850</span></span></span></div><div><span class="k">الأهداف</span><span><span class="tg"><span class="num">46,150</span> ← <span class="num">45,850</span></span></span></div><div><span class="k">اللوت</span><span><span class="num">0.05</span></span></div></div><div class="res2"><div class="pg">الربح<b>+20$ → +35$</b></div><div class="pr">الخسارة<b>−15$</b></div></div></div>
+<div class="foot">تحليل تعليمي وليس نصيحة مالية · BTCUSD · فريم 15 دقيقة</div>
+<script>const NS="http://www.w3.org/2000/svg";
+function el(tag,attrs,parent,text){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!==undefined)e.textContent=text;parent.appendChild(e);return e;}
+function chart(id,o){
+  const W=500,H=o.h,pad=18,svg=document.getElementById(id);
+  svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  const defs=el("defs",{},svg);
+  [["ag","#22c55e"],["ar","#ef4444"]].forEach(([n,c])=>{const m=el("marker",{id:id+n,viewBox:"0 0 10 10",refX:"6",refY:"5",markerWidth:"7",markerHeight:"7",orient:"auto-start-reverse"},defs);el("path",{d:"M0,0 L10,5 L0,10 z",fill:c},m);});
+  const y=p=>pad+(o.max-p)/(o.max-o.min)*(H-2*pad);
+  const X0=24,DX=40,xEnd=318;
+  const cx=i=>X0+i*DX;
+  // grid
+  for(let i=1;i<6;i++) el("line",{x1:0,x2:W,y1:i*H/6,y2:i*H/6,stroke:"#1c2029","stroke-width":1},svg);
+  (o.zones||[]).forEach(z=>{
+    el("rect",{x:4,y:y(z.hi),width:xEnd,height:y(z.lo)-y(z.hi),fill:z.fill,stroke:z.stroke,"stroke-width":1,"stroke-dasharray":"4 3",rx:4},svg);
+    if(z.text) el("text",{x:z.tx||12,y:y(z.hi)+(y(z.lo)-y(z.hi))/2+5,fill:z.tc,"font-size":13,"font-weight":700,"text-anchor":"start",direction:"ltr"},svg,z.text);
+  });
+  o.lines.forEach(l=>{
+    el("line",{x1:4,x2:xEnd+6,y1:y(l.p),y2:y(l.p),stroke:l.c,"stroke-width":l.w||1.6,"stroke-dasharray":l.d||"0"},svg);
+    const g=el("g",{},svg);
+    el("rect",{x:xEnd+10,y:y(l.p)-12+(l.dy||0),width:W-xEnd-14,height:24,rx:6,fill:l.bg||"#1f2430",stroke:l.c,"stroke-width":1},g);
+    el("text",{x:W-10,y:y(l.p)+5+(l.dy||0),fill:l.tc||l.c,"font-size":13.5,"font-weight":700,"text-anchor":"start",direction:"rtl"},g,l.t);
+  });
+  o.candles.forEach((c,i)=>{
+    const [op,hi,lo,cl]=c, up=cl>=op, col=up?"#22c55e":"#ef4444", x=cx(i);
+    const op_=c[4]||1;
+    el("line",{x1:x,x2:x,y1:y(hi),y2:y(lo),stroke:col,"stroke-width":2,opacity:op_},svg);
+    const top=y(Math.max(op,cl)),bot=y(Math.min(op,cl));
+    el("rect",{x:x-11,y:top,width:22,height:Math.max(2,bot-top),fill:col,rx:2,opacity:op_},svg);
+  });
+  if(o.path){
+    const pts=o.path.map(([i,p])=>`${cx(i)},${y(p)}`).join(" ");
+    el("polyline",{points:pts,fill:"none",stroke:o.pc,"stroke-width":2.5,"stroke-dasharray":"7 5","marker-end":`url(#${id}${o.pc=="#22c55e"?"ag":"ar"})`},svg);
+  }
+  (o.marks||[]).forEach(m=>{
+    if((m.r??7)>0) el("circle",{cx:cx(m.i),cy:y(m.p),r:m.r??7,fill:"none",stroke:m.c,"stroke-width":2.5},svg);
+    if(m.t){
+      const tx=cx(m.i)+(m.ox||0), ty=y(m.p)+(m.oy||0);
+      const w=m.w||86;
+      el("rect",{x:tx-w/2,y:ty-13,width:w,height:24,rx:7,fill:m.c},svg);
+      el("text",{x:tx,y:ty+4,fill:"#0b0d10","font-size":13,"font-weight":800,"text-anchor":"middle"},svg,m.t);
+    }
+  });
+}
+
+chart("f1",{h:290,min:46400,max:47420,
+ lines:[{p:47300,c:"#ef4444",d:"6 4",t:"47,300 الوقف"},{p:47030,c:"#38bdf8",w:2.4,t:"47,030 الدخول"},
+  {p:46700,c:"#22c55e",d:"6 4",t:"46,700 هدف 1"},{p:46500,c:"#22c55e",d:"6 4",t:"46,500 هدف 2"}],
+ candles:[[46900,46950,46566,46720],[46720,46900,46600,46808],[46808,46960,46790,46940,.45],[46940,47045,46920,47010,.45],
+  [47010,47030,46800,46820,.45],[46820,46840,46680,46700,.45],[46700,46720,46500,46520,.45]],
+ path:[[3,47030],[4,46820],[5,46700],[6.3,46510]],pc:"#ef4444",
+ marks:[{i:1,p:46600,c:"#94a3b8",r:0,t:"الآن",oy:22,w:48},{i:3,p:47030,c:"#38bdf8",t:"✅ يتفعّل البيع",oy:-30,w:110}]});
+chart("f2",{h:290,min:46180,max:47100,
+ zones:[{hi:46570,lo:46500,fill:"rgba(34,197,94,.18)",stroke:"#22c55e"}],
+ lines:[{p:47000,c:"#22c55e",d:"6 4",t:"47,000 هدف 2"},{p:46850,c:"#22c55e",d:"6 4",t:"46,850 هدف 1"},
+  {p:46500,c:"#facc15",w:2.4,t:"46,500 القرار"},{p:46280,c:"#ef4444",d:"6 4",t:"46,280 الوقف"}],
+ candles:[[46720,46900,46600,46808],[46808,46830,46640,46660],[46660,46680,46505,46530],[46530,46600,46510,46585],
+  [46585,46760,46570,46740,.45],[46740,46870,46720,46850,.45],[46850,47010,46830,46990,.45]],
+ path:[[3,46585],[5,46850],[6.4,47000]],pc:"#22c55e",
+ marks:[{i:0,p:46900,c:"#94a3b8",r:0,t:"الآن",oy:-22,w:48},{i:2,p:46505,c:"#facc15",t:"لمس",oy:26,w:46},{i:3,p:46585,c:"#22c55e",t:"✅ ادخل شراء",ox:44,oy:40,w:100}]});
+chart("f3",{h:310,min:45760,max:46980,
+ zones:[{hi:46600,lo:46500,fill:"rgba(239,68,68,.18)",stroke:"#ef4444"}],
+ lines:[{p:46850,c:"#ef4444",d:"6 4",t:"46,850 الوقف"},{p:46500,c:"#facc15",w:2.4,t:"46,500 القرار",dy:8},
+  {p:46150,c:"#22c55e",d:"6 4",t:"46,150 هدف 1"},{p:45850,c:"#22c55e",d:"6 4",t:"45,850 هدف 2"}],
+ candles:[[46720,46900,46600,46808],[46808,46830,46600,46620],[46620,46640,46490,46510],[46510,46530,46380,46400],[46400,46580,46390,46560],
+  [46560,46590,46470,46480],[46480,46490,46160,46180,.45]],
+ path:[[5,46480],[6.3,45880]],pc:"#ef4444",
+ marks:[{i:0,p:46900,c:"#94a3b8",r:0,t:"الآن",oy:-22,w:48},{i:3,p:46390,c:"#f97316",t:"إغلاق تحت",oy:30,w:84},{i:4,p:46560,c:"#facc15",r:0,t:"رجوع",ox:-40,oy:-34,w:56},{i:5,p:46480,c:"#ef4444",t:"✅ ادخل بيع",ox:12,oy:-42,w:96}]});
+</script></body></html>
