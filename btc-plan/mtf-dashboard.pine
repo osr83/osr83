@@ -1,0 +1,87 @@
+//@version=6
+indicator("BTC MTF Dashboard - Supertrend/RSI/EMA200/Pivots", shorttitle="MTF Dash", overlay=true)
+
+// ── Inputs ─────────────────────────────────────────────
+stF     = input.float(3.0, "Supertrend Factor", minval=0.5, step=0.5)
+stP     = input.int(10, "Supertrend ATR Period", minval=1)
+showPiv = input.bool(true, "Show daily pivots")
+pos     = input.string("Top Right", "Table position", options=["Top Right", "Bottom Right", "Top Left", "Bottom Left"])
+
+// ── Values per timeframe ───────────────────────────────
+f_vals() =>
+    [st, dir] = ta.supertrend(stF, stP)
+    e = ta.ema(close, 200)
+    r = ta.rsi(close, 14)
+    [dp, dm, adx] = ta.dmi(14, 14)
+    [dir, e, r, adx, close]
+
+[d5, e5, r5, a5, c5]           = request.security(syminfo.tickerid, "5", f_vals())
+[d15, e15, r15, a15, c15]      = request.security(syminfo.tickerid, "15", f_vals())
+[d60, e60, r60, a60, c60]      = request.security(syminfo.tickerid, "60", f_vals())
+[d240, e240, r240, a240, c240] = request.security(syminfo.tickerid, "240", f_vals())
+[dD, eD, rD, aD, cD]           = request.security(syminfo.tickerid, "D", f_vals())
+
+// ── Daily pivots (from yesterday) ──────────────────────
+[pH, pL, pC] = request.security(syminfo.tickerid, "D", [high[1], low[1], close[1]], lookahead=barmerge.lookahead_on)
+pp = (pH + pL + pC) / 3
+r1 = 2 * pp - pL
+s1 = 2 * pp - pH
+r2 = pp + (pH - pL)
+s2 = pp - (pH - pL)
+newDay = ta.change(time("D")) != 0
+plot(showPiv and not newDay ? r2 : na, "R2", color.new(color.red, 30), 1, plot.style_linebr)
+plot(showPiv and not newDay ? r1 : na, "R1", color.new(color.red, 0), 1, plot.style_linebr)
+plot(showPiv and not newDay ? pp : na, "PP", color.new(color.gray, 0), 1, plot.style_linebr)
+plot(showPiv and not newDay ? s1 : na, "S1", color.new(color.teal, 0), 1, plot.style_linebr)
+plot(showPiv and not newDay ? s2 : na, "S2", color.new(color.teal, 30), 1, plot.style_linebr)
+plot(showPiv and not newDay ? pH : na, "Prev Day High", color.new(color.yellow, 40), 1, plot.style_linebr)
+plot(showPiv and not newDay ? pL : na, "Prev Day Low", color.new(color.yellow, 40), 1, plot.style_linebr)
+
+// ── Signals & alerts ───────────────────────────────────
+flipUp15 = ta.change(d15) < 0
+flipDn15 = ta.change(d15) > 0
+alignBuy  = flipUp15 and d60 < 0 and d240 < 0
+alignSell = flipDn15 and d60 > 0 and d240 > 0
+plotshape(alignBuy, "Aligned BUY", shape.triangleup, location.belowbar, color.teal, size=size.small)
+plotshape(alignSell, "Aligned SELL", shape.triangledown, location.abovebar, color.red, size=size.small)
+alertcondition(flipUp15, "15m Supertrend BUY", "BTC: 15m Supertrend flipped UP")
+alertcondition(flipDn15, "15m Supertrend SELL", "BTC: 15m Supertrend flipped DOWN")
+alertcondition(alignBuy, "Aligned BUY (15m+1H+4H)", "BTC: 15m flipped UP with 1H and 4H up")
+alertcondition(alignSell, "Aligned SELL (15m+1H+4H)", "BTC: 15m flipped DOWN with 1H and 4H down")
+
+// ── Table ──────────────────────────────────────────────
+tblPos = pos == "Top Right" ? position.top_right : pos == "Bottom Right" ? position.bottom_right : pos == "Top Left" ? position.top_left : position.bottom_left
+var table tb = table.new(tblPos, 5, 8, bgcolor=color.new(#131722, 10), frame_color=color.new(color.gray, 50), frame_width=1, border_color=color.new(color.gray, 75), border_width=1)
+
+f_row(int row, string name, float d, float r, float e, float a, float c) =>
+    bool up = d < 0
+    table.cell(tb, 0, row, name, text_color=color.white, text_size=size.small)
+    table.cell(tb, 1, row, up ? "▲ UP" : "▼ DOWN", bgcolor=up ? color.new(color.teal, 25) : color.new(color.red, 25), text_color=color.white, text_size=size.small)
+    table.cell(tb, 2, row, na(r) ? "-" : str.tostring(r, "#"), bgcolor=r >= 70 ? color.new(color.red, 55) : r <= 30 ? color.new(color.teal, 55) : color.new(color.gray, 85), text_color=color.white, text_size=size.small)
+    table.cell(tb, 3, row, na(e) ? "-" : c > e ? "Above" : "Below", text_color=na(e) ? color.gray : c > e ? color.teal : color.red, text_size=size.small)
+    table.cell(tb, 4, row, na(a) ? "-" : str.tostring(a, "#"), text_color=a >= 25 ? color.yellow : color.gray, text_size=size.small)
+    up ? 1 : 0
+
+varip bool merged = false
+if barstate.islast
+    table.cell(tb, 0, 0, "TF", text_color=color.gray, text_size=size.small)
+    table.cell(tb, 1, 0, "Supertrend", text_color=color.gray, text_size=size.small)
+    table.cell(tb, 2, 0, "RSI", text_color=color.gray, text_size=size.small)
+    table.cell(tb, 3, 0, "EMA200", text_color=color.gray, text_size=size.small)
+    table.cell(tb, 4, 0, "ADX", text_color=color.gray, text_size=size.small)
+    int ups = 0
+    ups += f_row(1, "5m", d5, r5, e5, a5, c5)
+    ups += f_row(2, "15m", d15, r15, e15, a15, c15)
+    ups += f_row(3, "1H", d60, r60, e60, a60, c60)
+    ups += f_row(4, "4H", d240, r240, e240, a240, c240)
+    ups += f_row(5, "1D", dD, rD, eD, aD, cD)
+    string bias = ups >= 4 ? "STRONG BUY" : ups == 3 ? "LEAN BUY" : ups == 2 ? "LEAN SELL" : "STRONG SELL"
+    color bc = ups >= 4 ? color.teal : ups == 3 ? color.new(color.teal, 50) : ups == 2 ? color.new(color.red, 50) : color.red
+    table.cell(tb, 0, 6, "Bias", text_color=color.white, text_size=size.small)
+    table.cell(tb, 1, 6, bias + "  (" + str.tostring(ups) + "/5 up)", bgcolor=bc, text_color=color.white, text_size=size.small)
+    table.cell(tb, 0, 7, "Pivots", text_color=color.white, text_size=size.small)
+    table.cell(tb, 1, 7, "R1 " + str.tostring(r1, "#") + "  |  PP " + str.tostring(pp, "#") + "  |  S1 " + str.tostring(s1, "#"), text_color=color.white, text_size=size.small)
+    if not merged
+        table.merge_cells(tb, 1, 6, 4, 6)
+        table.merge_cells(tb, 1, 7, 4, 7)
+        merged := true
