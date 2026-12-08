@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>خطة البيتكوين - فريم 15 دقيقة</title>
+<style>
+  :root{--bg:#0f1115;--card:#171a21;--line:#2a2f3a;--txt:#e8eaed;--mut:#9aa3b2;--g:#22c55e;--r:#ef4444;--y:#facc15;--gr:#94a3b8;--b:#38bdf8}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--txt);font-family:"Noto Sans Arabic","Noto Kufi Arabic",sans-serif;width:540px;padding:18px 16px 22px}
+  h1{font-family:"Noto Kufi Arabic","Noto Sans Arabic";font-size:23px;line-height:1.5;text-align:center}
+  .sub{color:var(--mut);text-align:center;font-size:15px;margin-top:2px}
+  .now{margin-top:14px;background:#1d2230;border:1px solid #33405a;border-radius:14px;padding:12px 14px;font-size:15px;line-height:1.8}
+  .now b{color:var(--y)}
+  .tree{margin-top:14px;text-align:center}
+  .q{display:inline-block;background:#262b36;border:1px solid var(--line);border-radius:12px;padding:8px 18px;font-weight:700;font-size:16px}
+  .arrows{display:flex;justify-content:space-around;color:var(--mut);font-size:20px;line-height:1.2;margin:4px 0}
+  .pills{display:flex;gap:8px}
+  .pill{flex:1;border-radius:12px;padding:8px 4px;font-size:13.5px;line-height:1.6;font-weight:700;text-align:center}
+  .pill small{display:block;font-weight:400;font-size:12.5px}
+  .pg{background:rgba(34,197,94,.14);border:1px solid var(--g);color:#bbf7d0}
+  .pw{background:rgba(148,163,184,.12);border:1px solid var(--gr);color:#e2e8f0}
+  .pr{background:rgba(239,68,68,.14);border:1px solid var(--r);color:#fecaca}
+  .card{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .ch{padding:10px 14px;font-weight:800;font-size:17px;font-family:"Noto Kufi Arabic","Noto Sans Arabic"}
+  .cg .ch{background:rgba(34,197,94,.18);color:#86efac;border-bottom:1px solid rgba(34,197,94,.4)}
+  .cw .ch{background:rgba(148,163,184,.15);color:#e2e8f0;border-bottom:1px solid rgba(148,163,184,.35)}
+  .cr .ch{background:rgba(239,68,68,.18);color:#fca5a5;border-bottom:1px solid rgba(239,68,68,.4)}
+  svg{display:block;width:100%;height:auto;background:#121419}
+  .steps{padding:10px 14px 12px;font-size:14.5px;line-height:1.95}
+  .steps div{display:flex;gap:8px}
+  .steps.plain div{display:block}
+  .steps .k{color:var(--mut);min-width:68px}
+  .num{direction:ltr;unicode-bidi:isolate;font-weight:700}
+  .tg{color:#86efac}.tr{color:#fca5a5}.ty{color:var(--y)}
+  .rules{margin-top:16px;background:#1a1d26;border:1px solid #3b3f4d;border-radius:16px;padding:12px 14px;font-size:14.5px;line-height:2}
+  .rules h3{font-size:16px;margin-bottom:2px;font-family:"Noto Kufi Arabic","Noto Sans Arabic"}
+  .foot{margin-top:12px;color:#6b7280;font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+  <h1>خطة البيتكوين — فريم 15 دقيقة</h1>
+  <div class="sub">ماذا تفعل بعد إغلاق الشمعة؟</div>
+
+  <div class="now">
+    📍 السعر الآن <span class="num">47,281</span> وظهرت إشارة <b>Sell</b><br>
+    ⏳ لكن الشمعة <b>لم تغلق بعد</b> ← <b>لا تدخل أي صفقة قبل الإغلاق</b>
+  </div>
+
+  <div class="tree">
+    <div class="q">أين أغلقت شمعة الـ 15 دقيقة؟</div>
+    <div class="arrows"><span>↓</span><span>↓</span><span>↓</span></div>
+    <div class="pills">
+      <div class="pill pg">🟢 فوق <span class="num">47,442</span><small>شراء ← ①</small></div>
+      <div class="pill pw">⚪ بين <span class="num">47,150</span> و <span class="num">47,442</span><small>انتظر ← ②</small></div>
+      <div class="pill pr">🔴 تحت <span class="num">47,150</span><small>بيع ← ③</small></div>
+    </div>
+  </div>
+
+  <div class="card cg">
+    <div class="ch">① أغلقت فوق 47,442 ← شراء</div>
+    <svg id="c1"></svg>
+    <div class="steps">
+      <div><span class="k">الدخول</span><span>عند إغلاق الشمعة الخضراء (حوالي <span class="num">47,460</span>)</span></div>
+      <div><span class="k">الوقف</span><span class="tr num">47,100</span></div>
+      <div><span class="k">الأهداف</span><span class="tg"><span class="num">47,800</span> ← <span class="num">48,150</span> ← <span class="num">48,750</span></span></div>
+      <div><span class="k">اللوت</span><span><span class="num">0.04</span> (مخاطرة 1%) أو <span class="num">0.09</span> (مخاطرة 2%)</span></div>
+    </div>
+  </div>
+
+  <div class="card cw">
+    <div class="ch">② أغلقت بين 47,150 و 47,442 ← انتظر</div>
+    <svg id="c2"></svg>
+    <div class="steps plain">
+      <div>إشارة Sell تأكدت، لكن السعر ما زال <b>فوق خط الـ 200</b>.</div>
+      <div>⛔ <b>لا شراء ولا بيع.</b> انتظر حتى يكسر <span class="num">47,150</span> (روح لـ ③) أو تظهر إشارة Buy جديدة.</div>
+    </div>
+  </div>
+
+  <div class="card cr">
+    <div class="ch">③ أغلقت تحت 47,150 ← بيع</div>
+    <svg id="c3"></svg>
+    <div class="steps">
+      <div><span class="k">انتظر</span><span>رجوع السعر إلى <span class="num">47,150 – 47,250</span></span></div>
+      <div><span class="k">الدخول</span><span>شمعة حمراء ترتد من هذه المنطقة</span></div>
+      <div><span class="k">الوقف</span><span class="tr num">47,480</span></div>
+      <div><span class="k">الأهداف</span><span class="tg"><span class="num">46,800</span> ← <span class="num">46,050</span> ← <span class="num">45,850</span></span></div>
+      <div><span class="k">اللوت</span><span><span class="num">0.06</span> (مخاطرة 1%) أو <span class="num">0.12</span> (مخاطرة 2%)</span></div>
+    </div>
+  </div>
+
+  <div class="rules">
+    <h3>⭐ قواعد ثابتة</h3>
+    ✋ لا تدخل قبل إغلاق الشمعة<br>
+    🎯 عند الهدف الأول: أغلق نصف الصفقة وانقل الوقف لسعر الدخول<br>
+    ❌ لا تستخدم لوت <span class="num">0.9</span>: خسارة واحدة = حوالي <span class="num">20%</span> من حسابك<br>
+    🔔 تنبيهاتك مفعّلة عند <span class="num">47,150</span> و <span class="num">48,150</span>
+  </div>
+  <div class="foot">تحليل تعليمي وليس نصيحة مالية · BTCUSD · فريم 15 دقيقة</div>
+
+<script>
+const NS="http://www.w3.org/2000/svg";
+function el(tag,attrs,parent,text){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!==undefined)e.textContent=text;parent.appendChild(e);return e;}
+function chart(id,o){
+  const W=500,H=o.h,pad=18,svg=document.getElementById(id);
+  svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  const defs=el("defs",{},svg);
+  [["ag","#22c55e"],["ar","#ef4444"]].forEach(([n,c])=>{const m=el("marker",{id:id+n,viewBox:"0 0 10 10",refX:"6",refY:"5",markerWidth:"7",markerHeight:"7",orient:"auto-start-reverse"},defs);el("path",{d:"M0,0 L10,5 L0,10 z",fill:c},m);});
+  const y=p=>pad+(o.max-p)/(o.max-o.min)*(H-2*pad);
+  const X0=24,DX=40,xEnd=318;
+  const cx=i=>X0+i*DX;
+  // grid
+  for(let i=1;i<6;i++) el("line",{x1:0,x2:W,y1:i*H/6,y2:i*H/6,stroke:"#1c2029","stroke-width":1},svg);
+  (o.zones||[]).forEach(z=>{
+    el("rect",{x:4,y:y(z.hi),width:xEnd,height:y(z.lo)-y(z.hi),fill:z.fill,stroke:z.stroke,"stroke-width":1,"stroke-dasharray":"4 3",rx:4},svg);
+    if(z.text) el("text",{x:z.tx||12,y:y(z.hi)+(y(z.lo)-y(z.hi))/2+5,fill:z.tc,"font-size":13,"font-weight":700,"text-anchor":"start",direction:"ltr"},svg,z.text);
+  });
+  o.lines.forEach(l=>{
+    el("line",{x1:4,x2:xEnd+6,y1:y(l.p),y2:y(l.p),stroke:l.c,"stroke-width":l.w||1.6,"stroke-dasharray":l.d||"0"},svg);
+    const g=el("g",{},svg);
+    el("rect",{x:xEnd+10,y:y(l.p)-12+(l.dy||0),width:W-xEnd-14,height:24,rx:6,fill:l.bg||"#1f2430",stroke:l.c,"stroke-width":1},g);
+    el("text",{x:W-10,y:y(l.p)+5+(l.dy||0),fill:l.tc||l.c,"font-size":13.5,"font-weight":700,"text-anchor":"start",direction:"rtl"},g,l.t);
+  });
+  o.candles.forEach((c,i)=>{
+    const [op,hi,lo,cl]=c, up=cl>=op, col=up?"#22c55e":"#ef4444", x=cx(i);
+    const op_=c[4]||1;
+    el("line",{x1:x,x2:x,y1:y(hi),y2:y(lo),stroke:col,"stroke-width":2,opacity:op_},svg);
+    const top=y(Math.max(op,cl)),bot=y(Math.min(op,cl));
+    el("rect",{x:x-11,y:top,width:22,height:Math.max(2,bot-top),fill:col,rx:2,opacity:op_},svg);
+  });
+  if(o.path){
+    const pts=o.path.map(([i,p])=>`${cx(i)},${y(p)}`).join(" ");
+    el("polyline",{points:pts,fill:"none",stroke:o.pc,"stroke-width":2.5,"stroke-dasharray":"7 5","marker-end":`url(#${id}${o.pc=="#22c55e"?"ag":"ar"})`},svg);
+  }
+  (o.marks||[]).forEach(m=>{
+    if((m.r??7)>0) el("circle",{cx:cx(m.i),cy:y(m.p),r:m.r??7,fill:"none",stroke:m.c,"stroke-width":2.5},svg);
+    if(m.t){
+      const tx=cx(m.i)+(m.ox||0), ty=y(m.p)+(m.oy||0);
+      const w=m.w||86;
+      el("rect",{x:tx-w/2,y:ty-13,width:w,height:24,rx:7,fill:m.c},svg);
+      el("text",{x:tx,y:ty+4,fill:"#0b0d10","font-size":13,"font-weight":800,"text-anchor":"middle"},svg,m.t);
+    }
+  });
+}
+// ① BUY
+chart("c1",{h:330,min:46900,max:48300,
+  lines:[
+    {p:48150,c:"#22c55e",d:"6 4",t:"48,150 هدف 2"},
+    {p:47800,c:"#22c55e",d:"6 4",t:"47,800 هدف 1"},
+    {p:47442,c:"#facc15",w:2.2,t:"47,442 السوبرترند",dy:-6},
+    {p:47100,c:"#ef4444",d:"6 4",t:"47,100 الوقف"}],
+  candles:[[47640,47690,47560,47600],[47600,47620,47470,47490],[47490,47510,47260,47285],[47285,47480,47265,47468]],
+  path:[[3,47468],[4.2,47640],[4.8,47560],[5.6,47800],[6.4,47730],[7.2,48120]],pc:"#22c55e",
+  marks:[{i:3,p:47468,c:"#22c55e",t:"✅ ادخل شراء",ox:62,oy:22,w:100},{i:2,p:47265,c:"#facc15",r:0,t:"الشمعة الحالية",oy:24,w:104}]
+});
+// ② WAIT
+chart("c2",{h:230,min:47080,max:47560,
+  zones:[{hi:47442,lo:47150,fill:"rgba(148,163,184,.10)",stroke:"#64748b",text:"",tc:"#cbd5e1"}],
+  lines:[
+    {p:47442,c:"#facc15",w:2.2,t:"47,442 السوبرترند"},
+    {p:47150,c:"#ef4444",w:2.2,t:"47,150 خط الكسر"}],
+  candles:[[47500,47520,47260,47290],[47290,47380,47220,47345],[47345,47400,47250,47270],[47270,47360,47200,47335],[47335,47395,47270,47300],[47300,47370,47230,47320]],
+  marks:[{i:6.4,p:47296,c:"#cbd5e1",r:0,t:"⛔ لا تدخل",oy:0,w:84}]
+});
+// ③ SELL
+chart("c3",{h:340,min:45760,max:47720,
+  zones:[{hi:47250,lo:47150,fill:"rgba(239,68,68,.16)",stroke:"#ef4444"}],
+  lines:[
+    {p:47480,c:"#ef4444",d:"6 4",t:"47,480 الوقف",dy:-4},
+    {p:47150,c:"#f97316",w:2.2,t:"47,150 الكسر",dy:8},
+    {p:46800,c:"#22c55e",d:"6 4",t:"46,800 هدف 1"},
+    {p:46050,c:"#22c55e",d:"6 4",t:"46,050 هدف 2",dy:-6},
+    {p:45850,c:"#22c55e",d:"6 4",t:"45,850 هدف 3",dy:8}],
+  candles:[[47450,47480,47270,47290],[47290,47310,47070,47090],[47090,47235,47060,47215],[47215,47245,47110,47120]],
+  path:[[3,47120],[4,46800],[4.6,46950],[5.6,46420],[6.2,46560],[7.2,45900]],pc:"#ef4444",
+  marks:[{i:1,p:47070,c:"#f97316",r:0,t:"كسر",oy:24,w:50},{i:2,p:47235,c:"#facc15",r:0,t:"رجوع",oy:-24,w:56},{i:3,p:47120,c:"#ef4444",t:"✅ ادخل بيع",ox:66,oy:-26,w:96}]
+});
+</script>
+</body>
+</html>
