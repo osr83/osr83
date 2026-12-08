@@ -13,13 +13,13 @@ f_vals() =>
     e = ta.ema(close, 200)
     r = ta.rsi(close, 14)
     [dp, dm, adx] = ta.dmi(14, 14)
-    [dir, e, r, adx, close]
+    [dir, st, e, r, adx, close]
 
-[d5, e5, r5, a5, c5]           = request.security(syminfo.tickerid, "5", f_vals())
-[d15, e15, r15, a15, c15]      = request.security(syminfo.tickerid, "15", f_vals())
-[d60, e60, r60, a60, c60]      = request.security(syminfo.tickerid, "60", f_vals())
-[d240, e240, r240, a240, c240] = request.security(syminfo.tickerid, "240", f_vals())
-[dD, eD, rD, aD, cD]           = request.security(syminfo.tickerid, "D", f_vals())
+[d5, s5, e5, r5, a5, c5]             = request.security(syminfo.tickerid, "5", f_vals())
+[d15, s15, e15, r15, a15, c15]       = request.security(syminfo.tickerid, "15", f_vals())
+[d60, s60, e60, r60, a60, c60]       = request.security(syminfo.tickerid, "60", f_vals())
+[d240, s240, e240, r240, a240, c240] = request.security(syminfo.tickerid, "240", f_vals())
+[dD, sD, eD, rD, aD, cD]             = request.security(syminfo.tickerid, "D", f_vals())
 
 // ── Daily pivots (from yesterday) ──────────────────────
 [pH, pL, pC] = request.security(syminfo.tickerid, "D", [high[1], low[1], close[1]], lookahead=barmerge.lookahead_on)
@@ -36,6 +36,35 @@ plot(showPiv and not newDay ? s1 : na, "S1", color.new(color.teal, 0), 1, plot.s
 plot(showPiv and not newDay ? s2 : na, "S2", color.new(color.teal, 30), 1, plot.style_linebr)
 plot(showPiv and not newDay ? pH : na, "Prev Day High", color.new(color.yellow, 40), 1, plot.style_linebr)
 plot(showPiv and not newDay ? pL : na, "Prev Day Low", color.new(color.yellow, 40), 1, plot.style_linebr)
+
+// ── Values in the Data Window (dir: -1 = up, 1 = down) ─
+score = (d5 < 0 ? 1 : 0) + (d15 < 0 ? 1 : 0) + (d60 < 0 ? 1 : 0) + (d240 < 0 ? 1 : 0) + (dD < 0 ? 1 : 0)
+plot(score, "Bias score (TFs up of 5)", display=display.data_window)
+plot(d5, "5m ST dir", display=display.data_window)
+plot(s5, "5m ST level", display=display.data_window)
+plot(r5, "5m RSI", display=display.data_window)
+plot(a5, "5m ADX", display=display.data_window)
+plot(e5, "5m EMA200", display=display.data_window)
+plot(d15, "15m ST dir", display=display.data_window)
+plot(s15, "15m ST level", display=display.data_window)
+plot(r15, "15m RSI", display=display.data_window)
+plot(a15, "15m ADX", display=display.data_window)
+plot(e15, "15m EMA200", display=display.data_window)
+plot(d60, "1H ST dir", display=display.data_window)
+plot(s60, "1H ST level", display=display.data_window)
+plot(r60, "1H RSI", display=display.data_window)
+plot(a60, "1H ADX", display=display.data_window)
+plot(e60, "1H EMA200", display=display.data_window)
+plot(d240, "4H ST dir", display=display.data_window)
+plot(s240, "4H ST level", display=display.data_window)
+plot(r240, "4H RSI", display=display.data_window)
+plot(a240, "4H ADX", display=display.data_window)
+plot(e240, "4H EMA200", display=display.data_window)
+plot(dD, "1D ST dir", display=display.data_window)
+plot(sD, "1D ST level", display=display.data_window)
+plot(rD, "1D RSI", display=display.data_window)
+plot(aD, "1D ADX", display=display.data_window)
+plot(eD, "1D EMA200", display=display.data_window)
 
 // ── Signals & alerts ───────────────────────────────────
 flipUp15 = ta.change(d15) < 0
